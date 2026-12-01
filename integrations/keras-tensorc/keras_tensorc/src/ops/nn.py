@@ -44,6 +44,31 @@ def conv(inputs, kernel, strides=1, padding="valid", data_format=None, dilation_
     return outputs.permute((0, 2, 3, 1))
 
 
+def max_pool(inputs, pool_size, strides=None, padding="valid", data_format=None):
+    inputs = _tensor(inputs)
+    if data_format not in (None, "channels_last") or len(inputs.shape) != 4:
+        raise NotImplementedError(
+            "TensorC Keras backend supports channels_last MaxPooling2D only"
+        )
+    if padding != "valid":
+        raise NotImplementedError("TensorC MaxPooling2D supports only valid padding")
+    pool_size = standardize_tuple(pool_size, 2, "pool_size")
+    if strides is not None and standardize_tuple(strides, 2, "strides") != pool_size:
+        raise NotImplementedError("MaxPooling2D requires strides equal to pool_size")
+
+    # Native pooling needs whole windows. Keras valid pooling drops partial windows.
+    for axis, window in enumerate(pool_size, start=1):
+        size = inputs.shape[axis]
+        if size < window:
+            raise ValueError("MaxPooling2D pool_size exceeds a spatial dimension")
+        cropped_size = size - size % window
+        if cropped_size != size:
+            inputs = inputs.slice_axis(axis, 0, cropped_size)
+
+    outputs = inputs.permute((0, 3, 1, 2)).maxpool2d(*pool_size)
+    return outputs.permute((0, 2, 3, 1))
+
+
 def __getattr__(name):
     def unsupported(*args, **kwargs):
         raise NotImplementedError("TensorC Keras backend does not implement nn.%s" % name)

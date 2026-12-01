@@ -27,7 +27,7 @@ from ._tensorc import (
 )
 from .model import Model
 from .rl import DQNAgent
-from .sklearn import TensorCClassifier
+from .sklearn import TensorCClassifier, TensorCRegressor
 
 __version__ = "0.17.0"
 
@@ -44,6 +44,7 @@ __all__ = [
     "Adam",
     "Model",
     "TensorCClassifier",
+    "TensorCRegressor",
     "DQNAgent",
     "load",
     "save",

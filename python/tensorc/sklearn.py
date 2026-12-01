@@ -1,10 +1,11 @@
-"""Interfaz de clasificación estilo scikit-learn sobre el núcleo TensorC.
+"""Estimadores estilo scikit-learn sobre el núcleo TensorC.
 
 La API acepta arrays NumPy, pero las operaciones de red, autograd y Adam
 siguen ejecutándose en el núcleo C expuesto por la extensión TensorC.
 """
 
 import json
+import math
 import random
 from pathlib import Path
 
@@ -283,3 +284,61 @@ class TensorCClassifier:
             self.n_iter_ = metadata.get("n_iter", 0)
             self.is_fitted_ = True
         return self
+
+
+class TensorCRegressor:
+    """Regresor continuo con MSE y Adam nativos para un modelo Sequential."""
+
+    def __init__(self, *, model, epochs=100, batch_size=32, learning_rate=0.001,
+                 shuffle=True, random_state=1, verbose=True, log_every=10):
+        if not isinstance(model, Sequential):
+            raise TypeError("model debe ser tensorc.Sequential")
+        self.model = model
+        self.epochs = int(epochs)
+        self.batch_size = int(batch_size)
+        self.learning_rate = float(learning_rate)
+        self.shuffle = bool(shuffle)
+        self.random_state = random_state
+        self.verbose = bool(verbose)
+        self.log_every = int(log_every)
+        if (min(self.epochs, self.batch_size, self.log_every) <= 0 or
+                not math.isfinite(self.learning_rate) or self.learning_rate <= 0):
+            raise ValueError("epochs, batch_size, learning_rate y log_every deben ser positivos")
+        self.history_ = {"loss": []}
+        self.n_features_in_ = None
+        self.n_iter_ = 0
+        self.is_fitted_ = False
+        self._target_ndim = None
+
+    def fit(self, X, y):
+        """Entrena con objetivos [muestras] o [muestras, salidas]."""
+        X = X if isinstance(X, Tensor) else Tensor(_as_float32_array(X, "X"))
+        y = y if isinstance(y, Tensor) else Tensor(_as_float32_array(y, "y"))
+        if len(X.shape) < 2:
+            raise ValueError("X debe tener al menos dos dimensiones")
+        if len(y.shape) not in (1, 2):
+            raise ValueError("y debe tener una o dos dimensiones")
+        if X.shape[0] != y.shape[0]:
+            raise ValueError("X e y deben tener el mismo número de muestras")
+
+        seed = 1 if self.random_state is None else int(self.random_state) & 0xFFFFFFFF
+        losses = self.model._fit_regressor(X, y, self.epochs, self.batch_size,
+                                           self.learning_rate, self.shuffle, seed)
+        self.history_ = {"loss": losses}
+        self.n_features_in_ = X.shape[1]
+        self.n_iter_ = len(losses)
+        self._target_ndim = len(y.shape)
+        self.is_fitted_ = True
+        for epoch, average in enumerate(losses):
+            if self.verbose and (epoch % self.log_every == 0 or epoch == self.epochs - 1):
+                print("epoch %d/%d - loss: %.6f" % (epoch + 1, self.epochs, average))
+        return self
+
+    def predict(self, X):
+        """Devuelve predicciones NumPy float32 con el mismo rango que y."""
+        if not self.is_fitted_:
+            raise RuntimeError("llama primero a fit(X, y)")
+        X = X if isinstance(X, Tensor) else Tensor(_as_float32_array(X, "X"))
+        output = self.model.predict(X, self.batch_size)
+        shape = output.shape[:self._target_ndim]
+        return np.asarray(output.data, dtype=np.float32).reshape(shape)

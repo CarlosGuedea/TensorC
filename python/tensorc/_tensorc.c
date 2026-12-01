@@ -14,6 +14,7 @@
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 
+#include <float.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -1168,7 +1169,7 @@ static PyObject *sequential_new(PyTypeObject *type, PyObject *args,
     Py_DECREF(layers);
     if (self->items[self->count - 1].kind != SEQ_DENSE) {
         Py_DECREF(self);
-        PyErr_SetString(PyExc_ValueError, "Sequential classifier must end in DenseLayer");
+        PyErr_SetString(PyExc_ValueError, "Sequential must end in DenseLayer");
         return NULL;
     }
     return (PyObject *)self;
@@ -1265,70 +1266,84 @@ static int buffer_is_int32(const Py_buffer *view) {
     return *format == 'i' && view->itemsize == (Py_ssize_t)sizeof(int32_t);
 }
 
-static PyObject *sequential_fit_classifier(SequentialObject *self,
-                                           PyObject *args,
-                                           PyObject *kwargs) {
-    static char *names[] = {"x", "labels", "classes", "epochs",
-                            "batch_size", "learning_rate", "shuffle",
-                            "seed", NULL};
-    PyObject *x_obj, *labels_obj;
-    Py_ssize_t classes_arg, epochs_arg, batch_arg;
-    double learning_rate;
-    int shuffle;
-    unsigned long seed;
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "OOnnndpk", names,
-                                     &x_obj, &labels_obj, &classes_arg,
-                                     &epochs_arg, &batch_arg, &learning_rate,
-                                     &shuffle, &seed))
-        return NULL;
-    tc_tensor_nd *x = as_tensor(x_obj);
-    if (!x) return NULL;
+static size_t sequential_output_width(SequentialObject *self) {
+    DenseLayerObject *last = (DenseLayerObject *)self->items[self->count - 1].owner;
+    return tc_tensor_nd_shape(tc_dense_layer_bias(last->layer))[1];
+}
+
+static PyObject *sequential_fit(SequentialObject *self, const tc_tensor_nd *x,
+                                PyObject *labels_obj, Py_ssize_t classes_arg,
+                                const tc_tensor_nd *regression_target,
+                                Py_ssize_t epochs_arg, Py_ssize_t batch_arg,
+                                double learning_rate, int shuffle,
+                                unsigned long seed) {
     const size_t ndim = tc_tensor_nd_ndim(x);
     const size_t *shape = tc_tensor_nd_shape(x);
     const size_t n = ndim ? shape[0] : 0;
     const size_t numel = tc_tensor_nd_numel(x);
-    if (ndim < 2 || ndim > 8 || n == 0 || classes_arg < 2 ||
+    if (ndim < 2 || ndim > 8 || n == 0 ||
+        (!regression_target && classes_arg < 2) ||
         epochs_arg <= 0 || batch_arg <= 0 || !(learning_rate > 0.0) ||
         !isfinite(learning_rate) || n > SIZE_MAX / sizeof(size_t)) {
-        PyErr_SetString(PyExc_ValueError, "invalid native classifier input or options");
+        PyErr_SetString(PyExc_ValueError, regression_target
+            ? "invalid native regressor input or options"
+            : "invalid native classifier input or options");
         return NULL;
     }
-    SequentialItem *last = &self->items[self->count - 1];
-    tc_tensor_nd *bias = tc_dense_layer_bias(((DenseLayerObject *)last->owner)->layer);
-    const size_t *bias_shape = tc_tensor_nd_shape(bias);
-    if (!bias_shape || bias_shape[1] != (size_t)classes_arg) {
-        PyErr_SetString(PyExc_ValueError, "classes do not match final DenseLayer");
-        return NULL;
-    }
-    Py_buffer labels_view;
-    if (PyObject_GetBuffer(labels_obj, &labels_view,
-                           PyBUF_C_CONTIGUOUS | PyBUF_FORMAT) < 0)
-        return NULL;
-    if (!buffer_is_int32(&labels_view) ||
-        labels_view.len != (Py_ssize_t)n * (Py_ssize_t)sizeof(int32_t)) {
-        PyBuffer_Release(&labels_view);
-        PyErr_SetString(PyExc_TypeError, "native labels must be contiguous int32 with one label per row");
-        return NULL;
-    }
-    const int32_t *labels = (const int32_t *)labels_view.buf;
-    for (size_t i = 0; i < n; ++i) {
-        if (labels[i] < 0 || labels[i] >= classes_arg) {
-            PyBuffer_Release(&labels_view);
-            PyErr_SetString(PyExc_ValueError, "encoded label is outside classes range");
+    const size_t width = sequential_output_width(self);
+    Py_buffer labels_view = {0};
+    const int32_t *labels = NULL;
+    const float *target_data = NULL;
+    if (regression_target) {
+        const size_t target_ndim = tc_tensor_nd_ndim(regression_target);
+        const size_t *target_shape = tc_tensor_nd_shape(regression_target);
+        if ((target_ndim != 1 && target_ndim != 2) || target_shape[0] != n) {
+            PyErr_SetString(PyExc_ValueError, "expected one target row per sample");
             return NULL;
+        }
+        if ((target_ndim == 1 ? 1 : target_shape[1]) != width) {
+            PyErr_SetString(PyExc_ValueError, "targets do not match final DenseLayer");
+            return NULL;
+        }
+        target_data = tc_tensor_nd_const_data(regression_target);
+        if (!target_data) {
+            PyErr_SetString(PyExc_RuntimeError, "could not read native regression targets");
+            return NULL;
+        }
+    } else {
+        if (width != (size_t)classes_arg) {
+            PyErr_SetString(PyExc_ValueError, "classes do not match final DenseLayer");
+            return NULL;
+        }
+        if (PyObject_GetBuffer(labels_obj, &labels_view,
+                               PyBUF_C_CONTIGUOUS | PyBUF_FORMAT) < 0)
+            return NULL;
+        if (!buffer_is_int32(&labels_view) ||
+            labels_view.len != (Py_ssize_t)n * (Py_ssize_t)sizeof(int32_t)) {
+            PyBuffer_Release(&labels_view);
+            PyErr_SetString(PyExc_TypeError, "native labels must be contiguous int32 with one label per row");
+            return NULL;
+        }
+        labels = (const int32_t *)labels_view.buf;
+        for (size_t i = 0; i < n; ++i) {
+            if (labels[i] < 0 || labels[i] >= classes_arg) {
+                PyBuffer_Release(&labels_view);
+                PyErr_SetString(PyExc_ValueError, "encoded label is outside classes range");
+                return NULL;
+            }
         }
     }
     const size_t sample_size = numel / n;
     const size_t batch_size = (size_t)batch_arg < n ? (size_t)batch_arg : n;
     if (!sample_size || sample_size > SIZE_MAX / batch_size / sizeof(float) ||
-        (size_t)classes_arg > SIZE_MAX / batch_size / sizeof(float)) {
+        width > SIZE_MAX / batch_size / sizeof(float)) {
         PyBuffer_Release(&labels_view);
         PyErr_SetString(PyExc_OverflowError, "native batch is too large");
         return NULL;
     }
     size_t *order = (size_t *)malloc(n * sizeof(size_t));
     float *batch_data = (float *)malloc(batch_size * sample_size * sizeof(float));
-    float *targets = (float *)malloc(batch_size * (size_t)classes_arg * sizeof(float));
+    float *targets = (float *)malloc(batch_size * width * sizeof(float));
     float *epoch_losses = (float *)calloc((size_t)epochs_arg, sizeof(float));
     const size_t param_count = (size_t)PyList_GET_SIZE(self->params);
     tc_tensor_nd **params = (tc_tensor_nd **)malloc(param_count * sizeof(*params));
@@ -1368,27 +1383,34 @@ static PyObject *sequential_fit_classifier(SequentialObject *self,
         size_t seen = 0;
         for (size_t start = 0; ok && start < n; start += batch_size) {
             const size_t count = n - start < batch_size ? n - start : batch_size;
-            memset(targets, 0, count * (size_t)classes_arg * sizeof(float));
+            if (!regression_target) memset(targets, 0, count * width * sizeof(float));
             for (size_t row = 0; row < count; ++row) {
                 const size_t source = order[start + row];
                 memcpy(batch_data + row * sample_size,
                        x_data + source * sample_size,
                        sample_size * sizeof(float));
-                targets[row * (size_t)classes_arg + (size_t)labels[source]] = 1.0f;
+                if (regression_target) {
+                    memcpy(targets + row * width, target_data + source * width,
+                           width * sizeof(float));
+                } else {
+                    targets[row * width + (size_t)labels[source]] = 1.0f;
+                }
             }
             size_t input_shape[8];
             memcpy(input_shape, shape, ndim * sizeof(size_t));
             input_shape[0] = count;
-            const size_t target_shape[] = {count, (size_t)classes_arg};
+            const size_t target_shape[] = {count, width};
             tc_tensor_nd *input = tc_tensor_nd_from_data(input_shape, ndim,
                                                          batch_data, 0);
             tc_tensor_nd *target = tc_tensor_nd_from_data(target_shape, 2,
                                                           targets, 0);
-            tc_tensor_nd *logits = input ? sequential_forward_tensor(self, input) : NULL;
-            tc_tensor_nd *probabilities = logits ? tc_tensor_nd_softmax(logits) : NULL;
-            tc_tensor_nd *loss = probabilities
-                ? tc_tensor_nd_cross_entropy(probabilities, target) : NULL;
-            ok = input && target && logits && probabilities && loss &&
+            tc_tensor_nd *prediction = input ? sequential_forward_tensor(self, input) : NULL;
+            tc_tensor_nd *probabilities = !regression_target && prediction
+                ? tc_tensor_nd_softmax(prediction) : NULL;
+            tc_tensor_nd *loss = regression_target
+                ? tc_tensor_nd_mse_loss(prediction, target)
+                : (probabilities ? tc_tensor_nd_cross_entropy(probabilities, target) : NULL);
+            ok = loss &&
                  tc_tensor_nd_backward(loss) &&
                  tc_tensor_nd_optimizer_step(self->optimizer);
             if (ok) {
@@ -1399,7 +1421,7 @@ static PyObject *sequential_fit_classifier(SequentialObject *self,
             }
             tc_tensor_nd_free(loss);
             tc_tensor_nd_free(probabilities);
-            tc_tensor_nd_free(logits);
+            tc_tensor_nd_free(prediction);
             tc_tensor_nd_free(target);
             tc_tensor_nd_free(input);
         }
@@ -1416,15 +1438,68 @@ static PyObject *sequential_fit_classifier(SequentialObject *self,
     }
     PyObject *losses = PyList_New(epochs_arg);
     if (!losses) { free(epoch_losses); return NULL; }
-    for (Py_ssize_t i = 0; i < epochs_arg; ++i)
-        PyList_SET_ITEM(losses, i, PyFloat_FromDouble(epoch_losses[i]));
+    for (Py_ssize_t i = 0; i < epochs_arg; ++i) {
+        PyObject *value = PyFloat_FromDouble(epoch_losses[i]);
+        if (!value) {
+            Py_DECREF(losses);
+            free(epoch_losses);
+            return NULL;
+        }
+        PyList_SET_ITEM(losses, i, value);
+    }
     free(epoch_losses);
     return losses;
 }
 
-static PyObject *sequential_predict_proba(SequentialObject *self,
-                                         PyObject *args,
-                                         PyObject *kwargs) {
+static PyObject *sequential_fit_classifier(SequentialObject *self,
+                                           PyObject *args,
+                                           PyObject *kwargs) {
+    static char *names[] = {"x", "labels", "classes", "epochs",
+                            "batch_size", "learning_rate", "shuffle",
+                            "seed", NULL};
+    PyObject *x_obj, *labels;
+    Py_ssize_t classes, epochs, batch_size;
+    double learning_rate;
+    int shuffle;
+    unsigned long seed;
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "OOnnndpk", names,
+                                     &x_obj, &labels, &classes, &epochs,
+                                     &batch_size, &learning_rate, &shuffle, &seed))
+        return NULL;
+    const tc_tensor_nd *x = as_tensor(x_obj);
+    return x ? sequential_fit(self, x, labels, classes, NULL,
+                              epochs, batch_size, learning_rate, shuffle, seed) : NULL;
+}
+
+static PyObject *sequential_fit_regressor(SequentialObject *self,
+                                          PyObject *args,
+                                          PyObject *kwargs) {
+    static char *names[] = {"x", "targets", "epochs", "batch_size",
+                            "learning_rate", "shuffle", "seed", NULL};
+    PyObject *x_obj, *target_obj;
+    Py_ssize_t epochs, batch_size;
+    double learning_rate;
+    int shuffle;
+    unsigned long seed;
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "OOnndpk", names,
+                                     &x_obj, &target_obj, &epochs,
+                                     &batch_size, &learning_rate, &shuffle, &seed))
+        return NULL;
+    const tc_tensor_nd *x = as_tensor(x_obj);
+    if (!x) return NULL;
+    const tc_tensor_nd *target = as_tensor(target_obj);
+    if (!target) return NULL;
+    if (learning_rate > FLT_MAX || !(learning_rate > 0.0) ||
+        (float)learning_rate == 0.0f) {
+        PyErr_SetString(PyExc_ValueError, "learning_rate must be a positive float32");
+        return NULL;
+    }
+    return sequential_fit(self, x, NULL, 0, target,
+                          epochs, batch_size, learning_rate, shuffle, seed);
+}
+
+static PyObject *sequential_predict_output(SequentialObject *self, PyObject *args,
+                                          PyObject *kwargs, int apply_softmax) {
     static char *names[] = {"x", "batch_size", NULL};
     PyObject *x_obj;
     Py_ssize_t batch_arg = 256;
@@ -1436,10 +1511,9 @@ static PyObject *sequential_predict_proba(SequentialObject *self,
     const size_t *shape = tc_tensor_nd_shape(x);
     const size_t n = ndim ? shape[0] : 0;
     const size_t numel = tc_tensor_nd_numel(x);
-    const size_t classes = tc_tensor_nd_shape(
-        tc_dense_layer_bias(((DenseLayerObject *)self->items[self->count - 1].owner)->layer))[1];
+    const size_t width = sequential_output_width(self);
     if (ndim < 2 || ndim > 8 || n == 0 || batch_arg <= 0 ||
-        classes > SIZE_MAX / n / sizeof(float)) {
+        width > SIZE_MAX / n / sizeof(float)) {
         PyErr_SetString(PyExc_ValueError, "invalid native prediction input");
         return NULL;
     }
@@ -1450,7 +1524,7 @@ static PyObject *sequential_predict_proba(SequentialObject *self,
         return NULL;
     }
     float *batch_data = (float *)malloc(batch_size * sample_size * sizeof(float));
-    float *output = (float *)malloc(n * classes * sizeof(float));
+    float *output = (float *)malloc(n * width * sizeof(float));
     if (!batch_data || !output) {
         free(batch_data); free(output);
         return PyErr_NoMemory();
@@ -1467,14 +1541,17 @@ static PyObject *sequential_predict_proba(SequentialObject *self,
         input_shape[0] = count;
         tc_tensor_nd *input = tc_tensor_nd_from_data(input_shape, ndim,
                                                      batch_data, 0);
-        tc_tensor_nd *logits = input ? sequential_forward_tensor(self, input) : NULL;
-        tc_tensor_nd *probabilities = logits ? tc_tensor_nd_softmax(logits) : NULL;
-        const float *values = tc_tensor_nd_const_data(probabilities);
-        ok = input && logits && probabilities && values;
-        if (ok) memcpy(output + start * classes, values,
-                       count * classes * sizeof(float));
-        tc_tensor_nd_free(probabilities);
-        tc_tensor_nd_free(logits);
+        tc_tensor_nd *prediction = input ? sequential_forward_tensor(self, input) : NULL;
+        if (apply_softmax && prediction) {
+            tc_tensor_nd *probabilities = tc_tensor_nd_softmax(prediction);
+            tc_tensor_nd_free(prediction);
+            prediction = probabilities;
+        }
+        const float *values = tc_tensor_nd_const_data(prediction);
+        ok = values && tc_tensor_nd_numel(prediction) == count * width;
+        if (ok) memcpy(output + start * width, values,
+                       count * width * sizeof(float));
+        tc_tensor_nd_free(prediction);
         tc_tensor_nd_free(input);
     }
     Py_END_ALLOW_THREADS
@@ -1484,10 +1561,20 @@ static PyObject *sequential_predict_proba(SequentialObject *self,
         PyErr_SetString(PyExc_RuntimeError, "native C prediction failed");
         return NULL;
     }
-    const size_t out_shape[] = {n, classes};
+    const size_t out_shape[] = {n, width};
     tc_tensor_nd *result = tc_tensor_nd_from_data(out_shape, 2, output, 0);
     free(output);
     return (PyObject *)tensor_wrap(result);
+}
+
+static PyObject *sequential_predict(SequentialObject *self, PyObject *args,
+                                    PyObject *kwargs) {
+    return sequential_predict_output(self, args, kwargs, 0);
+}
+
+static PyObject *sequential_predict_proba(SequentialObject *self, PyObject *args,
+                                          PyObject *kwargs) {
+    return sequential_predict_output(self, args, kwargs, 1);
 }
 
 static PyMethodDef sequential_methods[] = {
@@ -1495,6 +1582,10 @@ static PyMethodDef sequential_methods[] = {
      "Run the native C forward pass."},
     {"_fit_classifier", (PyCFunction)sequential_fit_classifier,
      METH_VARARGS | METH_KEYWORDS, "Train in C with cross-entropy and Adam."},
+    {"_fit_regressor", (PyCFunction)sequential_fit_regressor,
+     METH_VARARGS | METH_KEYWORDS, "Train in C with MSE and Adam."},
+    {"predict", (PyCFunction)sequential_predict,
+     METH_VARARGS | METH_KEYWORDS, "Predict raw outputs in C."},
     {"predict_proba", (PyCFunction)sequential_predict_proba,
      METH_VARARGS | METH_KEYWORDS, "Predict probabilities in C."},
     {NULL, NULL, 0, NULL}

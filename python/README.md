@@ -193,6 +193,23 @@ convierte uint8 `[N,H,W]` a Tensor float32 normalizado `[N,1,H,W]` en C.
 La interfaz incluye `fit`, `predict`, `predict_proba`, `score`, `get_params`,
 `set_params`, `save` y `load_weights`.
 
+### Regresor con Sequential
+
+`TensorCRegressor` entrena con MSE, autograd y Adam sobre minibatches en C.
+La última `DenseLayer` debe tener una unidad por cada variable objetivo.
+`fit(X, y)` acepta objetivos con forma `[muestras]` o `[muestras, salidas]`.
+`predict(X)` devuelve un array NumPy float32 con el mismo rango que `y`.
+`history_["loss"]` registra el MSE medio de cada época.
+
+```python
+import tensorc
+
+model = tensorc.Sequential([tensorc.DenseLayer(4, 1, seed=7)])
+regressor = tensorc.TensorCRegressor(model=model, epochs=100, batch_size=32)
+regressor.fit(X_train, y_train)
+predicciones = regressor.predict(X_test)
+```
+
 ### Guardar y cargar tensores
 
 ```python

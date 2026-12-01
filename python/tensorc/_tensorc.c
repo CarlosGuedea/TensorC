@@ -234,6 +234,12 @@ static PyObject *tensor_get_shape(TensorObject *self, void *closure) {
     return shape_as_tuple(self->tensor);
 }
 
+static PyObject *tensor_get_dtype(TensorObject *self, void *closure) {
+    (void)self;
+    (void)closure;
+    return PyUnicode_FromString("float32");
+}
+
 static PyObject *tensor_get_data(TensorObject *self, void *closure) {
     (void)closure;
     return float_list(tc_tensor_nd_const_data(self->tensor),
@@ -576,6 +582,7 @@ static PyMethodDef tensor_methods[] = {
 
 static PyGetSetDef tensor_getset[] = {
     {"shape", (getter)tensor_get_shape, NULL, "Tensor shape.", NULL},
+    {"dtype", (getter)tensor_get_dtype, NULL, "Tensor data type.", NULL},
     {"data", (getter)tensor_get_data, NULL, "Flat row-major data.", NULL},
     {"grad", (getter)tensor_get_grad, NULL, "Flat gradient or None.", NULL},
     {NULL, NULL, NULL, NULL, NULL}

@@ -15,6 +15,11 @@ def matmul(x1, x2):
     return _tensor(x1).matmul(_tensor(x2))
 
 
+def reshape(x, newshape):
+    # shortcut: Supports explicit dimensions until a caller needs shape inference.
+    return _tensor(x).reshape(newshape)
+
+
 def zeros(shape, dtype="float32"):
     return _tensor(np.zeros(shape, dtype=dtype))
 

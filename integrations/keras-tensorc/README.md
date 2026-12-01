@@ -5,16 +5,19 @@ con soporte de backends no oficiales; la versión estable de Keras aún no expon
 este punto de extensión. No es compatible con `KERAS_BACKEND=tensorc` en Keras
 3.15.x.
 
-Instala el backend localmente junto con TensorC. En desarrollo, usa la rama
-actual de Keras (`keras-team/keras`) y activa el backend no oficial antes de
-importar Keras:
+La API de backends enchufables todavía está en desarrollo y Keras no publica
+esa versión en PyPI. Instala primero Keras desde su repositorio y luego este
+paquete (que instala TensorC y NumPy):
 
 ```sh
-python -m pip install -e python
-python -m pip install -e integrations/keras-tensorc --no-deps
+python -m pip install git+https://github.com/keras-team/keras.git
+python -m pip install keras-tensorc
 KERAS_BACKEND=tensorc KERAS_ALLOW_UNOFFICIAL_BACKEND=1 \
-  PYTHONPATH=/path/to/keras python integrations/keras-tensorc/examples/dense_fit.py
+  python integrations/keras-tensorc/examples/dense_fit.py
 ```
+
+La dependencia de Keras se instala por separado porque la versión estable de
+PyPI aún no admite este backend experimental.
 
 El prototipo cubre `Sequential` y `Input → Dense → Model` con datos NumPy, CPU y
 `float32`. Las capas admitidas son `Dense`, `Conv2D` y `MaxPooling2D` en formato

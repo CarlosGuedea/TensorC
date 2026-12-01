@@ -31,6 +31,19 @@ def test_max_pooling_drops_partial_windows_and_routes_gradients(use_layer):
     np.testing.assert_array_equal(x.grad, expected_grad.ravel())
 
 
+def test_max_pooling_routes_negative_infinity_gradient_within_its_window():
+    values = np.array([2, 1, -np.inf, -np.inf], dtype="float32").reshape(1, 1, 4, 1)
+    x = tensorc.Tensor(values, requires_grad=True)
+
+    result = keras.layers.MaxPooling2D((1, 2))(x)
+    result.sum().backward()
+
+    np.testing.assert_array_equal(
+        keras.ops.convert_to_numpy(result), [[[[2], [-np.inf]]]]
+    )
+    np.testing.assert_array_equal(x.grad, [1, 0, 1, 0])
+
+
 @pytest.mark.parametrize(
     "options, message",
     [

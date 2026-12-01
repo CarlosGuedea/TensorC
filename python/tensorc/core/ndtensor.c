@@ -2332,13 +2332,14 @@ static void backward_node(tc_tensor_nd *tensor) {
                         for (size_t ow = 0; ow < output_width; ++ow) {
                             const size_t row0 = oh * pool_h;
                             const size_t col0 = ow * pool_w;
-                            size_t best_index = 0;
+                            const size_t window_start =
+                                ((n * channels + c) * input_height + row0) *
+                                input_width + col0;
+                            size_t best_index = window_start;
                             float best = -INFINITY;
                             for (size_t ph = 0; ph < pool_h; ++ph)
                                 for (size_t pw = 0; pw < pool_w; ++pw) {
-                                    const size_t index =
-                                        (((n * channels + c) * input_height + row0 + ph) *
-                                         input_width + col0 + pw);
+                                    const size_t index = window_start + ph * input_width + pw;
                                     if (a->data[index] > best) {
                                         best = a->data[index];
                                         best_index = index;

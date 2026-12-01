@@ -84,21 +84,27 @@ int main(void) {
     tc_tensor_nd_free(conv_loss);tc_tensor_nd_free(conv);
     tc_tensor_nd_free(kernel);tc_tensor_nd_free(image);
     if (!conv_ok) return 1;
-    const size_t pool_shape[] = {1,1,2,2};
-    const float pool_values[] = {1,4,3,2};
+    const size_t pool_shape[] = {1,1,2,4};
+    const float pool_values[] = {1,4,-INFINITY,-INFINITY,3,2,-INFINITY,-INFINITY};
+    const float pool_grad_expected[] = {0,1,1,0,0,0,0,0};
     tc_tensor_nd *pool_input = tc_tensor_nd_from_data(pool_shape,4,pool_values,1);
     tc_tensor_nd *pool = tc_tensor_nd_maxpool2d(pool_input,2,2);
     tc_tensor_nd *pool_loss = tc_tensor_nd_sum(pool);
-    int pool_ok = pool_input && pool && pool_loss &&
-                  tc_tensor_nd_backward(pool_loss) &&
-                  close_enough(tc_tensor_nd_const_data(pool)[0],4.0f);
+    const float *pooled_values = tc_tensor_nd_const_data(pool);
+    int pool_ok = pool_input && pool && pool_loss && pooled_values &&
+                  close_enough(pooled_values[0],4.0f) &&
+                  pooled_values[1] == -INFINITY &&
+                  tc_tensor_nd_backward(pool_loss);
     const float *pool_grad=tc_tensor_nd_grad(pool_input);
-    pool_ok=pool_ok&&pool_grad&&close_enough(pool_grad[0],0)&&
-        close_enough(pool_grad[1],1)&&close_enough(pool_grad[2],0)&&
-        close_enough(pool_grad[3],0);
+    pool_ok = pool_ok && pool_grad;
+    for (size_t i = 0; pool_ok && i < 8; ++i)
+        pool_ok = close_enough(pool_grad[i], pool_grad_expected[i]);
     tc_tensor_nd_free(pool_loss);tc_tensor_nd_free(pool);
     tc_tensor_nd_free(pool_input);
-    if (!pool_ok) return 1;
+    if (!pool_ok) {
+        fputs("Metal maxpool/autograd: failed\n", stderr);
+        return 1;
+    }
     const size_t class_shape[] = {2,2};
     const float logits_values[] = {1,0,0,1};
     const float target_values[] = {1,0,0,1};

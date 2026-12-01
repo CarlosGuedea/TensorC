@@ -137,6 +137,27 @@ static int test_maxpool(void) {
     return ok;
 }
 
+static int test_maxpool_negative_infinity(void) {
+    const size_t shape[] = {1, 1, 1, 4};
+    const float values[] = {2.0f, 1.0f, -INFINITY, -INFINITY};
+    const float expected_grad[] = {1.0f, 0.0f, 1.0f, 0.0f};
+    tc_tensor_nd *x = tc_tensor_nd_from_data(shape, 4, values, 1);
+    tc_tensor_nd *out = tc_tensor_nd_maxpool2d(x, 1, 2);
+    tc_tensor_nd *loss = tc_tensor_nd_sum(out);
+    const float *data = tc_tensor_nd_const_data(out);
+    int ok = x && out && loss && data && data[0] == 2.0f &&
+             data[1] == -INFINITY && tc_tensor_nd_backward(loss);
+    const float *grad = tc_tensor_nd_grad(x);
+    ok = ok && grad;
+    for (size_t i = 0; ok && i < 4; ++i)
+        ok = grad[i] == expected_grad[i];
+
+    tc_tensor_nd_free(loss);
+    tc_tensor_nd_free(out);
+    tc_tensor_nd_free(x);
+    return ok;
+}
+
 static int test_layer(void) {
     /* Inicialización determinista: misma semilla, mismos pesos. */
     const tc_conv2d_options options = {1, 1, 1, 1};
@@ -275,11 +296,14 @@ static int test_avgpool(void) {
 int main(void) {
     const int reshape_ok = test_reshape();
     const int maxpool_ok = test_maxpool();
+    const int maxpool_inf_ok = test_maxpool_negative_infinity();
     const int avgpool_ok = test_avgpool();
     const int layer_ok = test_layer();
     printf("reshape: %s\n", reshape_ok ? "ok" : "error");
     printf("maxpool: %s\n", maxpool_ok ? "ok" : "error");
+    printf("maxpool negative infinity: %s\n", maxpool_inf_ok ? "ok" : "error");
     printf("avgpool: %s\n", avgpool_ok ? "ok" : "error");
     printf("layer: %s\n", layer_ok ? "ok" : "error");
-    return (reshape_ok && maxpool_ok && avgpool_ok && layer_ok) ? 0 : 1;
+    return (reshape_ok && maxpool_ok && maxpool_inf_ok && avgpool_ok && layer_ok)
+               ? 0 : 1;
 }

@@ -16,10 +16,14 @@ KERAS_BACKEND=tensorc KERAS_ALLOW_UNOFFICIAL_BACKEND=1 \
   PYTHONPATH=/path/to/keras python integrations/keras-tensorc/examples/dense_fit.py
 ```
 
-El prototipo solo cubre `keras.Sequential` con `Dense`, MSE, SGD sin momentum,
-datos NumPy, CPU y `float32`. `fit` ejecuta los hooks estándar de callbacks y
-respeta `model.stop_training`; admite `validation_split`, un par NumPy
-`validation_data`, `validation_freq` y las métricas `"mae"` o
-`"mean_absolute_error"`. El roundtrip `.keras` está cubierto para este modelo.
-Sample/class weights, datasets, la API Functional y otras capas/optimizadores
-siguen fuera de alcance.
+El prototipo cubre `Sequential` y `Input → Dense → Model` con datos NumPy, CPU y
+`float32`. También admite `Conv2D` en formato channels-last, con sesgo, strides
+y padding `valid`/`same`; grupos, dilatación y channels-first no están
+implementados. Para entrenamiento admite MSE, SGD sin momentum y Adam con
+betas/epsilon predeterminados; `fit` ejecuta
+callbacks, respeta `model.stop_training`, soporta validación NumPy y las
+métricas `"mae"`/`"mean_absolute_error"`. Los momentos de Adam se conservan
+entre llamadas a `fit` en el mismo proceso. El roundtrip `.keras` está probado
+para `Sequential(Dense)`; guardar el modelo no guarda los momentos de Adam para
+reanudar el entrenamiento. Sample/class weights y datasets siguen fuera de
+alcance.

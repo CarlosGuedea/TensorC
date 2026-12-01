@@ -55,15 +55,22 @@ class Trainer(BaseTrainer):
         validation_freq=1,
     ):
         from keras.src.optimizers.adam import Adam
+        from keras.src.optimizers.sgd import SGD
 
         self._assert_compile_called("fit")
-        if any((class_weight, sample_weight, steps_per_epoch, validation_steps)):
+        if any(value is not None for value in (
+            class_weight, sample_weight, steps_per_epoch, validation_steps
+        )):
             raise NotImplementedError("sample/class weights and explicit steps are not supported yet")
         if not isinstance(validation_freq, int) or validation_freq <= 0:
             raise NotImplementedError("validation_freq must be a positive integer")
         loss = getattr(self._compile_loss, "_user_loss", None)
         if not (loss == "mse" or loss == "mean_squared_error"):
             raise NotImplementedError("the TensorC Keras prototype supports MSE only")
+        if getattr(self._compile_loss, "_user_loss_weights", None) is not None:
+            raise NotImplementedError("loss_weights are not supported yet")
+        if getattr(self._compile_metrics, "_user_weighted_metrics", None):
+            raise NotImplementedError("weighted_metrics are not supported yet")
         optimizer = self.optimizer
         use_adam = type(optimizer) is Adam
         if use_adam:
@@ -88,9 +95,26 @@ class Trainer(BaseTrainer):
                     "TensorC Adam requires default betas and epsilon, a scalar "
                     "learning rate, and no optimizer extensions"
                 )
-        elif type(optimizer).__name__ != "SGD" or getattr(
-            optimizer, "momentum", 0
-        ) != 0:
+        elif type(optimizer) is SGD:
+            unsupported = (
+                optimizer.weight_decay,
+                optimizer.clipnorm,
+                optimizer.clipvalue,
+                optimizer.global_clipnorm,
+                optimizer.loss_scale_factor,
+                optimizer.gradient_accumulation_steps,
+            )
+            if (
+                optimizer.momentum != 0
+                or optimizer.nesterov
+                or any(option is not None for option in unsupported)
+                or optimizer.use_ema
+                or callable(optimizer._learning_rate)
+            ):
+                raise NotImplementedError(
+                    "TensorC SGD requires zero momentum and no optimizer extensions"
+                )
+        else:
             raise NotImplementedError("TensorC supports plain SGD and default Adam")
         metric_name = None
         metrics = getattr(self._compile_metrics, "_user_metrics", None)
@@ -181,6 +205,7 @@ class Trainer(BaseTrainer):
                     for variable in self.trainable_variables:
                         variable.value.sgd_step(learning_rate)
                         variable.value.zero_grad()
+                    optimizer.iterations.assign(optimizer.iterations.numpy() + 1)
                 callbacks.on_train_batch_end(batch, logs)
                 if self.stop_training:
                     break

@@ -32,6 +32,22 @@ class Trainer(BaseTrainer):
             raise NotImplementedError("the TensorC Keras prototype supports MAE only")
         return metrics[0]
 
+    def _forward_without_layer_losses(self, inputs, *, training):
+        message = "regularization and layer losses are not supported yet"
+        # Keras evaluates activity regularizers during the forward pass.
+        if any(
+            layer.activity_regularizer is not None for layer in self._flatten_layers()
+        ):
+            raise NotImplementedError(message)
+        prediction = self(inputs, training=training)
+        # Reading self.losses would evaluate weight regularizers.
+        if (
+            any(weight.regularizer is not None for weight in self.trainable_weights)
+            or self.losses
+        ):
+            raise NotImplementedError(message)
+        return prediction
+
     def _adam_step(self, loss, learning_rate):
         optimizer = self.optimizer
         params = tuple(variable.value for variable in self.trainable_variables)
@@ -191,7 +207,7 @@ class Trainer(BaseTrainer):
                 rows = order[start : start + batch_size]
                 xb = tensorc.Tensor(np.ascontiguousarray(x[rows]))
                 yb = tensorc.Tensor(np.ascontiguousarray(y[rows]))
-                prediction = self(xb, training=True)
+                prediction = self._forward_without_layer_losses(xb, training=True)
                 loss_tensor = prediction.mse_loss(yb)
                 count = len(rows)
                 total += float(loss_tensor.data[0]) * count
@@ -333,7 +349,8 @@ class Trainer(BaseTrainer):
         return self._test_batch(x, y, self._mae_metric_name())
 
     def _test_batch(self, x, y, metric_name):
-        prediction = self(tensorc.Tensor(np.ascontiguousarray(x)), training=False)
+        inputs = tensorc.Tensor(np.ascontiguousarray(x))
+        prediction = self._forward_without_layer_losses(inputs, training=False)
         loss = prediction.mse_loss(tensorc.Tensor(np.ascontiguousarray(y)))
         logs = {"loss": float(loss.data[0])}
         if metric_name:

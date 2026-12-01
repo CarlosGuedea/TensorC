@@ -132,3 +132,33 @@ def test_evaluate_rejects_invalid_batches(evaluation_data):
         model.evaluate(x, y[:-1], verbose=0)
     with pytest.raises(ValueError, match="batch_size"):
         model.evaluate(x, y, batch_size=0, verbose=0)
+
+
+@pytest.mark.parametrize("method", ["fit", "evaluate"])
+@pytest.mark.parametrize(
+    "loss_source", ["kernel_regularizer", "activity_regularizer", "add_loss"]
+)
+def test_trainer_rejects_layer_losses_before_updating_weights(
+    evaluation_data, method, loss_source
+):
+    class DenseWithLoss(keras.layers.Dense):
+        def call(self, inputs):
+            self.add_loss(keras.ops.ones(()))
+            return super().call(inputs)
+
+    x, y = evaluation_data
+    layer_options = {"kernel_initializer": "ones", "use_bias": False}
+    if loss_source == "add_loss":
+        layer = DenseWithLoss(1, **layer_options)
+    else:
+        layer = keras.layers.Dense(1, **layer_options, **{loss_source: "l2"})
+    model = keras.Sequential([layer])
+    if loss_source == "activity_regularizer":
+        model.build((None, 1))
+    model.compile(optimizer="sgd", loss="mse")
+
+    with pytest.raises(NotImplementedError, match="regularization and layer losses"):
+        getattr(model, method)(x, y, batch_size=2, verbose=0)
+
+    np.testing.assert_array_equal(model.get_weights()[0], [[1]])
+    assert int(model.optimizer.iterations.numpy()) == 0

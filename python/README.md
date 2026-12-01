@@ -11,8 +11,9 @@ operaciones se ejecutan en Python/NumPy; la API DQN C es independiente.
 Framework de redes neuronales escrito en **C11** con autodiferenciación,
 invocable desde Python. El núcleo numérico es una biblioteca C pura
 (sin dependencias externas; en macOS usa Apple Accelerate) y este paquete
-es una extensión CPython escrita en C que la expone: **sin C++, sin
-ctypes, sin overhead de FFI genérico**.
+es una extensión CPython escrita en C que la expone. El núcleo y los bindings
+no requieren C++; el backend Metal opcional usa Objective-C++.
+No usa ctypes ni overhead de FFI genérico.
 
 ```python
 import tensorc
@@ -199,7 +200,9 @@ La interfaz incluye `fit`, `predict`, `predict_proba`, `score`, `get_params`,
 La última `DenseLayer` debe tener una unidad por cada variable objetivo.
 `fit(X, y)` acepta objetivos con forma `[muestras]` o `[muestras, salidas]`.
 `predict(X)` devuelve un array NumPy float32 con el mismo rango que `y`.
-`history_["loss"]` registra el MSE medio de cada época.
+`score(X, y)` devuelve R²; `get_params`, `set_params`, `save` y
+`load_weights` completan la API del estimador. `history_["loss"]` registra
+el MSE medio de cada época.
 
 ```python
 import tensorc

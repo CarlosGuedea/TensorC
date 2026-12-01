@@ -93,8 +93,11 @@ class Model:
     def fit(self, x, y, epochs=100, batch_size=None, shuffle=True,
             verbose=True, log_every=10):
         """Entrena el modelo. Devuelve history con la pérdida por época."""
+        epochs, log_every = int(epochs), int(log_every)
+        if epochs <= 0 or log_every <= 0:
+            raise ValueError("epochs y log_every deben ser positivos")
         history = {"loss": []}
-        for epoch in range(int(epochs)):
+        for epoch in range(epochs):
             total, seen = 0.0, 0
             for xb, yb, rows in self._batches(x, y, batch_size, shuffle):
                 prediction = self.forward(xb)
@@ -105,7 +108,7 @@ class Model:
                 seen += rows
             average = total / seen
             history["loss"].append(average)
-            if verbose and (epoch % int(log_every) == 0 or epoch == epochs - 1):
+            if verbose and (epoch % log_every == 0 or epoch == epochs - 1):
                 print("epoch %d/%d - loss: %.6f" % (epoch + 1, epochs, average))
         return history
 

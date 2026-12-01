@@ -123,7 +123,9 @@ class TensorCClassifier:
                     self.optimizer = None
             else:
                 setattr(self, name, value)
-        if "learning_rate" in params and self.optimizer is not None:
+        if "params" in params and self.optimizer is not None:
+            self.optimizer = Adam(self.params, self.learning_rate)
+        elif "learning_rate" in params and self.optimizer is not None:
             self.optimizer.set_lr(float(self.learning_rate))
         return self
 
@@ -310,6 +312,37 @@ class TensorCRegressor:
         self.is_fitted_ = False
         self._target_ndim = None
 
+    def get_params(self, deep=True):
+        """Devuelve los hiperparámetros con la convención de scikit-learn."""
+        return {
+            "model": self.model,
+            "epochs": self.epochs,
+            "batch_size": self.batch_size,
+            "learning_rate": self.learning_rate,
+            "shuffle": self.shuffle,
+            "random_state": self.random_state,
+            "verbose": self.verbose,
+            "log_every": self.log_every,
+        }
+
+    def set_params(self, **params):
+        """Actualiza hiperparámetros y devuelve el estimador."""
+        unknown = set(params) - set(self.get_params())
+        if unknown:
+            raise ValueError("Parámetros desconocidos: %s" % sorted(unknown))
+        if "model" in params and not isinstance(params["model"], Sequential):
+            raise TypeError("model debe ser tensorc.Sequential")
+        model_changed = params.get("model", self.model) is not self.model
+        for name, value in params.items():
+            setattr(self, name, value)
+        if model_changed:
+            self.history_ = {"loss": []}
+            self.n_features_in_ = None
+            self.n_iter_ = 0
+            self.is_fitted_ = False
+            self._target_ndim = None
+        return self
+
     def fit(self, X, y):
         """Entrena con objetivos [muestras] o [muestras, salidas]."""
         X = X if isinstance(X, Tensor) else Tensor(_as_float32_array(X, "X"))
@@ -342,3 +375,51 @@ class TensorCRegressor:
         output = self.model.predict(X, self.batch_size)
         shape = output.shape[:self._target_ndim]
         return np.asarray(output.data, dtype=np.float32).reshape(shape)
+
+    def score(self, X, y):
+        """Devuelve el coeficiente de determinación R²."""
+        predictions = self.predict(X)
+        targets = _as_float32_array(y, "y")
+        if predictions.shape != targets.shape:
+            raise ValueError("y debe tener la misma forma que las predicciones")
+        residual = np.sum((targets - predictions) ** 2, axis=0)
+        total = np.sum((targets - np.mean(targets, axis=0)) ** 2, axis=0)
+        scores = np.where(total == 0, np.where(residual == 0, 1.0, 0.0),
+                          1.0 - residual / total)
+        return float(np.mean(scores))
+
+    def save(self, path):
+        """Guarda los pesos y los metadatos necesarios para restaurar el estimador."""
+        if not self.is_fitted_:
+            raise RuntimeError("llama primero a fit(X, y)")
+        path = Path(path)
+        save(self.model.params, str(path))
+        metadata = {
+            "n_features_in": self.n_features_in_,
+            "n_iter": self.n_iter_,
+            "target_ndim": self._target_ndim,
+        }
+        path.with_suffix(path.suffix + ".json").write_text(
+            json.dumps(metadata, indent=2), encoding="utf-8")
+        return self
+
+    def load_weights(self, path):
+        """Carga pesos guardados por ``save`` en el mismo modelo."""
+        path = Path(path)
+        tensors = load(str(path), requires_grad=True)
+        if isinstance(tensors, Tensor):
+            tensors = [tensors]
+        if len(tensors) != len(self.model.params):
+            raise ValueError("el checkpoint no coincide con params")
+        for parameter, saved in zip(self.model.params, tensors):
+            if tuple(parameter.shape) != tuple(saved.shape):
+                raise ValueError("forma incompatible en el checkpoint")
+            parameter.copy_(saved)
+        metadata_path = path.with_suffix(path.suffix + ".json")
+        if metadata_path.exists():
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+            self.n_features_in_ = metadata.get("n_features_in")
+            self.n_iter_ = metadata.get("n_iter", 0)
+            self._target_ndim = metadata.get("target_ndim")
+            self.is_fitted_ = self._target_ndim is not None
+        return self

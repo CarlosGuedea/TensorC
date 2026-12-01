@@ -1,4 +1,6 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 
@@ -59,3 +61,55 @@ class SequentialEstimatorTests(unittest.TestCase):
 
         np.testing.assert_allclose(classifier.predict_proba(X).sum(axis=1), 1, atol=1e-6)
         np.testing.assert_array_equal(classifier.predict(X), y)
+
+    def test_classifier_set_params_rebuilds_optimizer_for_new_params(self):
+        X = np.array([[-2], [-1], [1], [2]], dtype=np.float32)
+        y = np.array([0, 0, 1, 1])
+        old = tensorc.Tensor([[0, 0]], requires_grad=True)
+        current = tensorc.Tensor([[0, 0]], requires_grad=True)
+        classifier = tensorc.TensorCClassifier(
+            lambda x: x.matmul(current), [old], epochs=2, verbose=False
+        )
+
+        self.assertIs(classifier.set_params(params=[current]), classifier)
+        classifier.fit(X, y)
+
+        np.testing.assert_array_equal(old.data, [[0, 0]])
+        self.assertFalse(np.array_equal(current.data, [[0, 0]]))
+
+    def test_model_fit_rejects_nonpositive_epochs_and_log_interval(self):
+        weight = tensorc.Tensor([[1]], requires_grad=True)
+        model = tensorc.Model(lambda x: x.matmul(weight), [weight])
+        x = tensorc.Tensor([[1]])
+
+        for kwargs in ({"epochs": 0}, {"log_every": 0}):
+            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(
+                ValueError, "positivos"
+            ):
+                model.fit(x, x, verbose=False, **kwargs)
+
+    def test_regressor_params_r2_and_checkpoint_round_trip(self):
+        X = np.linspace(-1, 1, 9, dtype=np.float32).reshape(-1, 1)
+        y = 2 * X[:, 0] + 1
+        model = tensorc.Sequential([tensorc.DenseLayer(1, 1, seed=7)])
+        regressor = tensorc.TensorCRegressor(model=model, epochs=50,
+                                             learning_rate=0.1, verbose=False)
+        self.assertEqual(regressor.get_params()["model"], model)
+        self.assertIs(regressor.set_params(epochs=60), regressor)
+        self.assertEqual(regressor.get_params()["epochs"], 60)
+        with self.assertRaisesRegex(ValueError, "desconocidos"):
+            regressor.set_params(unknown=1)
+        regressor.fit(X, y)
+        self.assertGreater(regressor.score(X, y), 0.99)
+
+        with TemporaryDirectory() as directory:
+            checkpoint = Path(directory) / "regressor.tck"
+            self.assertIs(regressor.save(checkpoint), regressor)
+            restored = tensorc.TensorCRegressor(
+                model=tensorc.Sequential([tensorc.DenseLayer(1, 1, seed=9)]),
+                verbose=False,
+            )
+            self.assertIs(restored.load_weights(checkpoint), restored)
+            self.assertEqual(restored.get_params()["model"], restored.model)
+            self.assertTrue(restored.is_fitted_)
+            np.testing.assert_allclose(restored.predict(X), regressor.predict(X))

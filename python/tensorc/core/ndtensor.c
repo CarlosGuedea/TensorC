@@ -2852,6 +2852,7 @@ struct tc_tensor_nd_optimizer {
     float **v;
     size_t count;
     float learning_rate;
+    float epsilon_hat;
     unsigned long step_count;
 #if defined(TENSORC_HAS_CUDA) || defined(TENSORC_HAS_METAL)
     /* Momentos residentes en device; mv_on_device[i]=1 significa que la
@@ -2901,16 +2902,29 @@ tc_tensor_nd_optimizer *tc_tensor_nd_optimizer_adam(tc_tensor_nd **params,
         }
     }
     optimizer->learning_rate = learning_rate;
+    optimizer->epsilon_hat = -1.0f;
     optimizer->step_count = 0;
+    return optimizer;
+}
+
+tc_tensor_nd_optimizer *tc_tensor_nd_optimizer_adam_epsilon_hat(
+    tc_tensor_nd **params, size_t count, float learning_rate, float epsilon_hat) {
+    if (!isfinite(epsilon_hat) || epsilon_hat < 0.0f) return NULL;
+    tc_tensor_nd_optimizer *optimizer =
+        tc_tensor_nd_optimizer_adam(params, count, learning_rate);
+    if (optimizer) optimizer->epsilon_hat = epsilon_hat;
     return optimizer;
 }
 
 int tc_tensor_nd_optimizer_step(tc_tensor_nd_optimizer *optimizer) {
     if (!optimizer) return 0;
-    const float beta1 = 0.9f, beta2 = 0.999f, epsilon = 1e-8f;
+    const float beta1 = 0.9f, beta2 = 0.999f;
     optimizer->step_count += 1;
     const float bias1 = 1.0f - powf(beta1, (float)optimizer->step_count);
     const float bias2 = 1.0f - powf(beta2, (float)optimizer->step_count);
+    /* Express epsilon_hat in the denominator used by the shared update. */
+    const float epsilon = optimizer->epsilon_hat < 0.0f
+        ? 1e-8f : optimizer->epsilon_hat / sqrtf(bias2);
     int updated = 0;
     for (size_t i = 0; i < optimizer->count; ++i) {
         tc_tensor_nd *param = optimizer->params[i];

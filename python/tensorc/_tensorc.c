@@ -14,6 +14,7 @@
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 
+#include <float.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -1697,12 +1698,14 @@ static PyObject *module_sinusoidal_positions(PyObject *self, PyObject *args) {
 typedef struct {
     PyObject_HEAD
     tc_tensor_nd_optimizer *optimizer;
+    PyObject *params;
 } OptimizerObject;
 
 static PyTypeObject OptimizerType;
 
 static void optimizer_dealloc(OptimizerObject *self) {
     tc_tensor_nd_optimizer_free(self->optimizer);
+    Py_DECREF(self->params);
     PyObject_Del(self);
 }
 
@@ -1721,16 +1724,25 @@ static PyObject *optimizer_set_lr(OptimizerObject *self, PyObject *args) {
 
 static PyObject *optimizer_new(PyTypeObject *type, PyObject *args,
                                PyObject *kwargs) {
-    static char *names[] = {"params", "learning_rate", NULL};
-    PyObject *params_obj;
+    static char *names[] = {"params", "learning_rate", "epsilon_hat", NULL};
+    PyObject *params_obj, *epsilon_obj = Py_None;
     float learning_rate;
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "Of", names, &params_obj,
-                                     &learning_rate))
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "Of|O:Adam", names,
+                                     &params_obj, &learning_rate, &epsilon_obj))
         return NULL;
-    PyObject *seq = PySequence_Fast(params_obj,
-                                    "params debe ser una secuencia de Tensor");
+    double epsilon_hat = 0.0;
+    if (epsilon_obj != Py_None) {
+        epsilon_hat = PyFloat_AsDouble(epsilon_obj);
+        if (PyErr_Occurred()) return NULL;
+        if (!(epsilon_hat >= 0.0 && epsilon_hat <= FLT_MAX)) {
+            PyErr_SetString(PyExc_ValueError,
+                            "epsilon_hat must be finite, non-negative and fit in float32");
+            return NULL;
+        }
+    }
+    PyObject *seq = PySequence_Tuple(params_obj);
     if (!seq) return NULL;
-    const Py_ssize_t count = PySequence_Fast_GET_SIZE(seq);
+    const Py_ssize_t count = PyTuple_GET_SIZE(seq);
     tc_tensor_nd **params =
         (tc_tensor_nd **)PyMem_Malloc((size_t)(count > 0 ? count : 1) *
                                       sizeof(*params));
@@ -1739,28 +1751,32 @@ static PyObject *optimizer_new(PyTypeObject *type, PyObject *args,
         return PyErr_NoMemory();
     }
     for (Py_ssize_t i = 0; i < count; ++i) {
-        params[i] = as_tensor(PySequence_Fast_GET_ITEM(seq, i));
+        params[i] = as_tensor(PyTuple_GET_ITEM(seq, i));
         if (!params[i]) {
             PyMem_Free(params);
             Py_DECREF(seq);
             return NULL;
         }
     }
-    Py_DECREF(seq);
     OptimizerObject *obj = PyObject_New(OptimizerObject, &OptimizerType);
     if (!obj) {
         PyMem_Free(params);
+        Py_DECREF(seq);
         return NULL;
     }
-    obj->optimizer = tc_tensor_nd_optimizer_adam(
-        params, (size_t)count, learning_rate);
+    obj->optimizer = epsilon_obj == Py_None
+        ? tc_tensor_nd_optimizer_adam(params, (size_t)count, learning_rate)
+        : tc_tensor_nd_optimizer_adam_epsilon_hat(
+            params, (size_t)count, learning_rate, (float)epsilon_hat);
     PyMem_Free(params);
     if (!obj->optimizer) {
         PyObject_Del(obj);
+        Py_DECREF(seq);
         PyErr_SetString(PyExc_RuntimeError,
                         "no se pudo crear el optimizador Adam");
         return NULL;
     }
+    obj->params = seq;
     return (PyObject *)obj;
 }
 
@@ -1780,7 +1796,9 @@ static PyTypeObject OptimizerType = {
     .tp_flags = Py_TPFLAGS_DEFAULT,
     .tp_methods = optimizer_methods,
     .tp_new = optimizer_new,
-    .tp_doc = "Adam optimizer over a list of parameter tensors.",
+    .tp_doc = "Adam(params, learning_rate, epsilon_hat=None)\n\n"
+              "Optional epsilon_hat is added to the root of the "
+              "uncorrected second moment.",
 };
 
 static struct PyModuleDef tensorc_module = {

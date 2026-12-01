@@ -1,3 +1,5 @@
+from numbers import Real
+
 import numpy as np
 
 import tensorc
@@ -9,6 +11,30 @@ from keras_tensorc.src.ops.core import convert_to_numpy
 
 
 class Trainer(BaseTrainer):
+    def _adam_step(self, loss, learning_rate):
+        optimizer = self.optimizer
+        params = tuple(variable.value for variable in self.trainable_variables)
+        state = getattr(optimizer, "_tensorc_adam", None)
+        if state is None:
+            if not params:
+                return
+            if optimizer.built or optimizer.iterations.numpy().item():
+                raise NotImplementedError(
+                    "TensorC Adam requires a fresh or in-memory optimizer"
+                )
+            native_adam = tensorc.Adam(params, learning_rate, epsilon_hat=1e-7)
+            optimizer._tensorc_adam = (params, native_adam)
+        else:
+            previous_params, native_adam = state
+            if params != previous_params:
+                raise ValueError("TensorC Adam requires the same trainable variables")
+            native_adam.set_lr(learning_rate)
+        loss.backward()
+        native_adam.step()
+        for param in params:
+            param.zero_grad()
+        optimizer.iterations.assign(optimizer.iterations.numpy() + 1)
+
     def fit(
         self,
         x=None,
@@ -28,6 +54,8 @@ class Trainer(BaseTrainer):
         validation_batch_size=None,
         validation_freq=1,
     ):
+        from keras.src.optimizers.adam import Adam
+
         self._assert_compile_called("fit")
         if any((class_weight, sample_weight, steps_per_epoch, validation_steps)):
             raise NotImplementedError("sample/class weights and explicit steps are not supported yet")
@@ -36,10 +64,34 @@ class Trainer(BaseTrainer):
         loss = getattr(self._compile_loss, "_user_loss", None)
         if not (loss == "mse" or loss == "mean_squared_error"):
             raise NotImplementedError("the TensorC Keras prototype supports MSE only")
-        if type(self.optimizer).__name__ != "SGD" or getattr(
-            self.optimizer, "momentum", 0
+        optimizer = self.optimizer
+        use_adam = type(optimizer) is Adam
+        if use_adam:
+            hyperparameters = (optimizer.beta_1, optimizer.beta_2, optimizer.epsilon)
+            unsupported = (
+                optimizer.weight_decay,
+                optimizer.clipnorm,
+                optimizer.clipvalue,
+                optimizer.global_clipnorm,
+                optimizer.loss_scale_factor,
+                optimizer.gradient_accumulation_steps,
+            )
+            if (
+                not all(isinstance(value, Real) for value in hyperparameters)
+                or hyperparameters != (0.9, 0.999, 1e-7)
+                or any(option is not None for option in unsupported)
+                or optimizer.amsgrad
+                or optimizer.use_ema
+                or callable(optimizer._learning_rate)
+            ):
+                raise NotImplementedError(
+                    "TensorC Adam requires default betas and epsilon, a scalar "
+                    "learning rate, and no optimizer extensions"
+                )
+        elif type(optimizer).__name__ != "SGD" or getattr(
+            optimizer, "momentum", 0
         ) != 0:
-            raise NotImplementedError("the TensorC Keras prototype supports plain SGD only")
+            raise NotImplementedError("TensorC supports plain SGD and default Adam")
         metric_name = None
         metrics = getattr(self._compile_metrics, "_user_metrics", None)
         if metrics:
@@ -108,7 +160,6 @@ class Trainer(BaseTrainer):
                 yb = tensorc.Tensor(np.ascontiguousarray(y[rows]))
                 prediction = self(xb, training=True)
                 loss_tensor = prediction.mse_loss(yb)
-                loss_tensor.backward()
                 count = len(rows)
                 total += float(loss_tensor.data[0]) * count
                 batch_metrics = {"loss": float(loss_tensor.data[0])}
@@ -123,9 +174,13 @@ class Trainer(BaseTrainer):
                 learning_rate = float(
                     np.asarray(convert_to_numpy(self.optimizer.learning_rate)).item()
                 )
-                for variable in self.trainable_variables:
-                    variable.value.sgd_step(learning_rate)
-                    variable.value.zero_grad()
+                if use_adam:
+                    self._adam_step(loss_tensor, learning_rate)
+                else:
+                    loss_tensor.backward()
+                    for variable in self.trainable_variables:
+                        variable.value.sgd_step(learning_rate)
+                        variable.value.zero_grad()
                 callbacks.on_train_batch_end(batch, logs)
                 if self.stop_training:
                     break

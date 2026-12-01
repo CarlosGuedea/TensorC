@@ -190,6 +190,9 @@ typedef struct tc_tensor_nd_optimizer tc_tensor_nd_optimizer;
 tc_tensor_nd_optimizer *tc_tensor_nd_optimizer_adam(tc_tensor_nd **params,
                                                     size_t count,
                                                     float learning_rate);
+/* Adds epsilon_hat to the root of the uncorrected second moment. */
+tc_tensor_nd_optimizer *tc_tensor_nd_optimizer_adam_epsilon_hat(
+    tc_tensor_nd **params, size_t count, float learning_rate, float epsilon_hat);
 /* Applies one Adam step. Returns the number of updated parameters. */
 int tc_tensor_nd_optimizer_step(tc_tensor_nd_optimizer *optimizer);
 /* Cambia el learning rate en caliente (warmup, decaimiento, schedules). */

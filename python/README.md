@@ -309,7 +309,7 @@ rueda y publica todo en PyPI automáticamente. Para publicar una versión:
 #    de versión en python/pyproject.toml y python/tensorc/__init__.py
 # 2. Ejecuta bash python/sync_core.sh tras cambiar el núcleo C
 # 3. Etiqueta y sube:
-git tag v0.17.0 && git push origin v0.17.0
+git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
 Para subir a mano (necesitas un token de PyPI):

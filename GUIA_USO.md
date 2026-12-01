@@ -94,7 +94,7 @@ desde la raíz del repositorio.
 
 ### Backend Metal opcional (macOS Apple Silicon)
 
-La rueda normal de PyPI usa CPU. Para compilar la extensión local con Metal,
+Las ruedas macOS Apple Silicon de PyPI incluyen Metal; Intel usa CPU. Para compilar la extensión local con Metal,
 desde la raíz del clon y con el entorno virtual activado:
 
 ~~~bash
@@ -103,10 +103,11 @@ TENSORC_METAL=1 python -m pip install --no-build-isolation --no-deps \
 python -c "import tensorc; print('Metal:', tensorc.metal_available())"
 ~~~
 
-Requiere macOS y Xcode. Metal acelera algunas operaciones de CNN; el resto
-usa CPU. El backend está en etapa inicial y todavía no garantiza acelerar el
-entrenamiento completo: en una prueba MNIST de 8,192 imágenes por 4 épocas,
-Metal y CPU tardaron cerca de 47 s. No hace falta TensorFlow ni PyTorch.
+Requiere macOS y Xcode. Las operaciones no soportadas por Metal usan CPU. En
+Apple M1, una CNN MNIST de 8,192 imágenes por 4 épocas pasó de 47.46 s a
+8.32–8.54 s con Metal; CPU/Accelerate tardó 10.33 s. La precisión se mantuvo
+cerca de 95.3 %. Los tiempos dependen del equipo. No hace falta TensorFlow ni
+PyTorch.
 
 ## 3. Verificar la instalación
 
@@ -117,7 +118,7 @@ python -c "import tensorc; print(tensorc.__version__)"
 La versión esperada es:
 
 ~~~text
-0.17.0
+0.18.0
 ~~~
 
 Prueba también una operación con autodiferenciación:
@@ -260,8 +261,9 @@ Para ejemplos de `LSTMLayer` (entrada `[seq, batch, in]`) y
 
 ## 8. Wrapper estilo scikit-learn
 
-TensorCClassifier ofrece fit, predict, predict_proba, score, get_params,
-set_params, save y load_weights.
+`TensorCClassifier` ofrece fit, predict, predict_proba, score, get_params,
+set_params, save y load_weights. Para regresión continua, `TensorCRegressor`
+usa MSE y Adam con minibatches nativos C en un `Sequential`:
 
 ~~~python
 import numpy as np
@@ -301,6 +303,18 @@ network2 = tensorc.Sequential([
 clf2 = tensorc.TensorCClassifier(model=network2, verbose=False)
 clf2.load_weights("clasificador.tck")
 print("exactitud recargada:", clf2.score(X, y))
+~~~
+
+~~~python
+X_reg = np.array([[0, 0], [0, 1], [1, 0], [1, 1]], dtype=np.float32)
+y_reg = np.array([0.5, 1.5, 1.5, 2.5], dtype=np.float32)
+regression_model = tensorc.Sequential([tensorc.DenseLayer(2, 1, seed=7)])
+regressor = tensorc.TensorCRegressor(
+    model=regression_model, epochs=300, batch_size=4, learning_rate=0.05,
+    verbose=False,
+)
+regressor.fit(X_reg, y_reg)
+predicciones = regressor.predict(X_reg)
 ~~~
 
 Con `model=Sequential(...)`, el forward, la pérdida, el entrenamiento por

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.18.0 — regresión nativa y Metal optimizado
+
+- Añade `TensorCRegressor` para modelos `Sequential`; forward, MSE, autograd, Adam, minibatches y predicción se ejecutan en C. Admite una o varias salidas.
+- Reduce la contención de gradientes de sesgo en Metal. En Apple M1, el benchmark CNN MNIST bajó de 47.46 s a 8.32–8.54 s; CPU/Accelerate tomó 10.33 s con precisión similar (~95.3 %).
+- El benchmark MNIST puede exigir CPU o Metal y falla si TensorC activa un backend distinto al solicitado.
+- Corrige la guía de instalación y rendimiento para reflejar el backend Metal de las ruedas Apple Silicon.
+
 ## 0.17.0 — Sequential para LSTM y Transformer
 
 - `Sequential` y su clasificador nativo C aceptan `LSTMLayer` y `TransformerBlock`; sus parámetros se entrenan con Adam en C y admiten clasificación de entradas batch-first con `FlattenLayer` y Dense final.

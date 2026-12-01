@@ -19,7 +19,11 @@ def test_functional_dense_predicts_and_trains():
     np.testing.assert_allclose(keras.ops.convert_to_numpy(model(x)), x)
     np.testing.assert_allclose(model.predict(x, batch_size=2, verbose=0), x)
     model.compile(optimizer=keras.optimizers.SGD(0.1), loss="mse")
+    initial_kernel, initial_bias = model.get_weights()
     history = model.fit(x, y, epochs=2, batch_size=3, shuffle=False, verbose=0)
 
+    kernel, bias = model.get_weights()
+    assert not np.array_equal(kernel, initial_kernel)
+    assert not np.array_equal(bias, initial_bias)
     assert history.history["loss"][1] < history.history["loss"][0]
     assert np.mean((model.predict(x, verbose=0) - y) ** 2) < history.history["loss"][1]

@@ -1248,6 +1248,72 @@ static PyObject *sequential_get_params(SequentialObject *self, void *closure) {
     return PyList_GetSlice(self->params, 0, PyList_GET_SIZE(self->params));
 }
 
+static PyObject *sequential_save_weights(SequentialObject *self,
+                                         PyObject *args) {
+    const char *path;
+    if (!PyArg_ParseTuple(args, "s", &path)) return NULL;
+    PyObject *save_args = Py_BuildValue("(Os)", self->params, path);
+    if (!save_args) return NULL;
+    PyObject *result = module_save(NULL, save_args);
+    Py_DECREF(save_args);
+    return result;
+}
+
+static PyObject *sequential_load_weights(SequentialObject *self,
+                                         PyObject *args) {
+    const char *path;
+    if (!PyArg_ParseTuple(args, "s", &path)) return NULL;
+    PyObject *load_args = Py_BuildValue("(sO)", path, Py_True);
+    if (!load_args) return NULL;
+    PyObject *saved = module_load(NULL, load_args, NULL);
+    Py_DECREF(load_args);
+    if (!saved) return NULL;
+    if (!PyList_Check(saved)) {
+        Py_DECREF(saved);
+        PyErr_SetString(PyExc_ValueError, "checkpoint must contain model weights");
+        return NULL;
+    }
+    const Py_ssize_t count = PyList_GET_SIZE(self->params);
+    if (PyList_GET_SIZE(saved) != count) {
+        PyErr_SetString(PyExc_ValueError,
+                        "checkpoint tensor count does not match Sequential");
+        Py_DECREF(saved);
+        return NULL;
+    }
+    for (Py_ssize_t i = 0; i < count; ++i) {
+        tc_tensor_nd *param = ((TensorObject *)PyList_GET_ITEM(
+            self->params, i))->tensor;
+        tc_tensor_nd *weight = as_tensor(PyList_GET_ITEM(saved, i));
+        if (!weight) {
+            Py_DECREF(saved);
+            return NULL;
+        }
+        if (tc_tensor_nd_ndim(param) != tc_tensor_nd_ndim(weight) ||
+            memcmp(tc_tensor_nd_shape(param), tc_tensor_nd_shape(weight),
+                   tc_tensor_nd_ndim(param) * sizeof(size_t)) != 0) {
+            PyErr_SetString(PyExc_ValueError,
+                            "checkpoint tensor shape does not match Sequential");
+            Py_DECREF(saved);
+            return NULL;
+        }
+    }
+    for (Py_ssize_t i = 0; i < count; ++i) {
+        tc_tensor_nd *param = ((TensorObject *)PyList_GET_ITEM(
+            self->params, i))->tensor;
+        tc_tensor_nd *weight = ((TensorObject *)PyList_GET_ITEM(saved, i))->tensor;
+        if (!tc_tensor_nd_copy_(param, weight)) {
+            PyErr_SetString(PyExc_RuntimeError,
+                            "could not copy checkpoint weights");
+            Py_DECREF(saved);
+            return NULL;
+        }
+    }
+    tc_tensor_nd_optimizer_free(self->optimizer);
+    self->optimizer = NULL;
+    Py_DECREF(saved);
+    Py_RETURN_NONE;
+}
+
 static uint32_t sequential_rng(uint32_t *state) {
     uint32_t value = *state ? *state : 1u;
     value ^= value << 13;
@@ -1493,6 +1559,10 @@ static PyObject *sequential_predict_proba(SequentialObject *self,
 static PyMethodDef sequential_methods[] = {
     {"forward", (PyCFunction)sequential_forward, METH_VARARGS,
      "Run the native C forward pass."},
+    {"save_weights", (PyCFunction)sequential_save_weights, METH_VARARGS,
+     "Save trainable parameters to a binary checkpoint."},
+    {"load_weights", (PyCFunction)sequential_load_weights, METH_VARARGS,
+     "Load matching trainable parameters from a binary checkpoint."},
     {"_fit_classifier", (PyCFunction)sequential_fit_classifier,
      METH_VARARGS | METH_KEYWORDS, "Train in C with cross-entropy and Adam."},
     {"predict_proba", (PyCFunction)sequential_predict_proba,

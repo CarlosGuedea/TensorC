@@ -275,7 +275,8 @@ cc -O2 -std=c11 -Iinclude -I. minitf.c examples/xor_public_api.c -lm -o tensorc_
 - 0.11: activaciones sigmoid y tanh en el grafo N-dim con autograd, capa densa de alto nivel (`tc_dense_layer` / `DenseLayer`) con inicialización Xavier determinista.
 - 0.12: LSTM de alto nivel sobre secuencias completas [seq, batch, in], atención single-head con máscara causal opcional, y primitivas de secuencia en el grafo (slice en eje, concat N-aria, layer norm y transposición); refactor interno a N padres por nodo y fix de fuga en el forward LSTM. Expuestos a Python: `LSTMLayer` y los métodos `slice_axis`, `concat`, `layer_norm`, `transpose` y `attention`.
 - 0.13: bloque Transformer completo: operación `permute` (permutación general de ejes con autograd), atención multi-cabeza, codificación posicional sinusoidal y capa `tc_transformer_block` / `TransformerBlock` pre-norm (MHA + residuales + FFN) entrenable end-to-end con Adam.
-- Siguientes pasos: pila de bloques + embeddings para un encoder completo, guardado/carga de la CNN y GPU (Metal en macOS / CUDA en Linux para comparativas de tiempos).
+- 0.14–0.17: API `Model` y checkpoints binarios; operación de embeddings; backends GPU opcionales Metal y CUDA; `Sequential` para clasificar con Dense, Conv2D, LSTM y Transformer.
+- `Sequential.save_weights` / `load_weights`: checkpoints binarios para modelos completos, incluidas CNN; al cargar se validan cantidades y formas antes de modificar parámetros.
 
 Las contribuciones son bienvenidas. La API aún puede evolucionar antes de llegar a 1.0.
 

@@ -173,6 +173,8 @@ model = tensorc.Sequential([
     tensorc.ReLULayer(),
     tensorc.DenseLayer(16, 2, seed=8),
 ])
+model.save_weights("cnn.tck")
+model.load_weights("cnn.tck")  # valida cantidad y formas antes de copiar
 clf = tensorc.TensorCClassifier(
     model=model,
     epochs=100,
@@ -189,6 +191,8 @@ clf.save("clasificador.tck")
 `Sequential` admite `DenseLayer`, `Conv2DLayer`, `ReLULayer`,
 `MaxPool2DLayer` y `FlattenLayer`. Para imágenes MNIST, `preprocess_mnist_images`
 convierte uint8 `[N,H,W]` a Tensor float32 normalizado `[N,1,H,W]` en C.
+`save_weights` y `load_weights` guardan/restauran sus parámetros como checkpoint
+binario, incluidos los de una CNN.
 
 La interfaz incluye `fit`, `predict`, `predict_proba`, `score`, `get_params`,
 `set_params`, `save` y `load_weights`.

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `Sequential` ahora puede guardar y cargar checkpoints de sus parámetros, con validación de cantidad y formas y reinicio del estado del optimizador al restaurar pesos.
+
 ## 0.17.0 — Sequential para LSTM y Transformer
 
 - `Sequential` y su clasificador nativo C aceptan `LSTMLayer` y `TransformerBlock`; sus parámetros se entrenan con Adam en C y admiten clasificación de entradas batch-first con `FlattenLayer` y Dense final.

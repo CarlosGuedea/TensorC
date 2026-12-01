@@ -41,8 +41,8 @@ int main(void) {
     for (int i = 0; i < REPEATS; ++i) {
         const double t0 = now_ms();
         tc_tensor_nd *c = tc_tensor_nd_matmul(a, b);
-        const double t1 = now_ms();
         checksum += tc_tensor_nd_const_data(c)[0];
+        const double t1 = now_ms();
         tc_tensor_nd_free(c);
         const double ms = t1 - t0;
         total += ms;

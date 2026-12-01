@@ -38,3 +38,15 @@ jobs:
       - name: Run Fahrenheit example (Windows)
         run: .\build\Release\tensorc_fahrenheit.exe
         if: runner.os == 'Windows'
+
+  metal:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: lukka/get-cmake@latest
+      - name: Configure Metal backend
+        run: cmake -S . -B build-metal -DCMAKE_BUILD_TYPE=Release -DTENSORC_USE_METAL=ON
+      - name: Build Metal backend test
+        run: cmake --build build-metal --config Release --target tensorc_test_metal_backend
+      - name: Run Metal backend test
+        run: ctest --test-dir build-metal -C Release -R '^tensorc_metal_backend$' --output-on-failure

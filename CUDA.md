@@ -90,6 +90,10 @@ cmake -S . -B build-cuda -DCMAKE_BUILD_TYPE=Release -DTENSORC_USE_CUDA=ON
 cmake --build build-cuda -j
 ```
 
+El valor predeterminado de `CMAKE_CUDA_ARCHITECTURES` es `86` (sm_86),
+según la GPU usada para validar este backend. Para compilar otra arquitectura,
+configúrala explícitamente, por ejemplo `-DCMAKE_CUDA_ARCHITECTURES=89`.
+
 ## Compilar (paquete Python con GPU)
 
 ```bash
@@ -110,8 +114,9 @@ build con GPU es para la máquina de benchmarks.
 (anulable con `TENSORC_CUDA_ARCH="86"`). Es obligatorio: el default de
 nvcc genera SASS sm_52, y en GPUs más nuevas bajo WSL2 el driver no
 devuelve un error manejable sino que **crashea el proceso en el primer
-`cudaLaunchKernel`** (segfault sin diagnóstico). El build CMake usa
-`CMAKE_CUDA_ARCHITECTURES=86` por la misma razón.
+`cudaLaunchKernel`** (segfault sin diagnóstico). CMake usa sm_86 por defecto;
+`CMAKE_CUDA_ARCHITECTURES` permite elegir otra arquitectura para el equipo
+de destino.
 
 ## Validación (checklist en la máquina con GPU)
 

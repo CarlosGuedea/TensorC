@@ -39,6 +39,9 @@ if(TENSORC_USE_CUDA)
     # Tercer backend tras el mismo switch: ndtensor.c elige por tamaño y
     # cae al camino genérico ante cualquier fallo. Requiere CUDA Toolkit
     # (nvcc) y CMake >= 3.18 para find_package(CUDAToolkit).
+    if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+        set(CMAKE_CUDA_ARCHITECTURES "86" CACHE STRING "CUDA architectures to compile for")
+    endif()
     enable_language(CUDA)
     find_package(CUDAToolkit REQUIRED)
     target_sources(tensorc PRIVATE tensorc_cuda.cu)

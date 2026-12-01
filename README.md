@@ -3,9 +3,9 @@
 > Manual de instalación, Python, C11, redes neuronales, MNIST, clasificación
 > y aprendizaje por refuerzo: [GUIA_USO.md](GUIA_USO.md).
 
-TensorC es un framework de redes neuronales pequeño escrito en C11. Ofrece una API de tensores N-dimensionales con autodiferenciación en C. La versión actual es 0.18.0 y se puede instalar desde Python con `pip install tensorc`.
+TensorC es un framework de redes neuronales pequeño escrito en C11. Ofrece una API de tensores N-dimensionales con autodiferenciación en C. La versión actual es 0.18.1 y se puede instalar desde Python con `pip install tensorc`.
 
-La versión 0.18.0 añade `TensorCRegressor` con entrenamiento nativo C para modelos `Sequential` y optimiza el backward Metal de las capas CNN. Incluye operaciones N-dimensionales, autograd, Dense, Conv2D, LSTM y TransformerBlock con entrenamiento nativo C en `Sequential`, Adam y checkpoints. En macOS usa Accelerate en CPU y ofrece un backend Metal; lo no soportado continúa en CPU. Las ruedas Apple Silicon se construyen con Metal; Intel macOS usa CPU. El backend CUDA sigue disponible en sistemas compatibles. TensorC no requiere TensorFlow.
+La versión 0.18.1 reduce el uso temporal de memoria de atención y corrige la API de estimadores y los límites entre terminación y truncamiento en DQN. Incluye operaciones N-dimensionales, autograd, Dense, Conv2D, LSTM y TransformerBlock con entrenamiento nativo C en `Sequential`, Adam y checkpoints. En macOS usa Accelerate en CPU y ofrece un backend Metal; lo no soportado continúa en CPU. Las ruedas Apple Silicon se construyen con Metal; Intel macOS usa CPU. El backend CUDA sigue disponible en sistemas compatibles. TensorC no requiere TensorFlow.
 
 El código fuente también incorpora una API C experimental para DQN con acciones discretas, replay buffer y red objetivo. `tc_env` ofrece un contrato de entornos C estilo Gymnasium (`reset`/`step`, `terminated`/`truncated`); `tensorc_dqn_cartpole` muestra entrenamiento sin Python. Consulta [el manual de aprendizaje por refuerzo](GUIA_USO.md#15-aprendizaje-por-refuerzo) para compilarlo y usar el agente Python/NumPy.
 
@@ -208,9 +208,9 @@ El benchmark mide tiempo de CPU del proceso y los resultados conservaron el mism
 
 ## Uso desde Python (bindings)
 
-El directorio [python/](python/) empaqueta el núcleo C como extensión CPython en
-C11, instalable con pip. El núcleo sigue siendo C puro; la extensión solo
-convierte objetos:
+El directorio [python/](python/) empaqueta TensorC como extensión CPython en
+C11, instalable con pip. El núcleo de CPU es C puro; Metal opcional usa
+Objective-C++:
 
 ```sh
 python3 -m pip install ./python
@@ -275,7 +275,12 @@ cc -O2 -std=c11 -Iinclude -I. minitf.c examples/xor_public_api.c -lm -o tensorc_
 - 0.11: activaciones sigmoid y tanh en el grafo N-dim con autograd, capa densa de alto nivel (`tc_dense_layer` / `DenseLayer`) con inicialización Xavier determinista.
 - 0.12: LSTM de alto nivel sobre secuencias completas [seq, batch, in], atención single-head con máscara causal opcional, y primitivas de secuencia en el grafo (slice en eje, concat N-aria, layer norm y transposición); refactor interno a N padres por nodo y fix de fuga en el forward LSTM. Expuestos a Python: `LSTMLayer` y los métodos `slice_axis`, `concat`, `layer_norm`, `transpose` y `attention`.
 - 0.13: bloque Transformer completo: operación `permute` (permutación general de ejes con autograd), atención multi-cabeza, codificación posicional sinusoidal y capa `tc_transformer_block` / `TransformerBlock` pre-norm (MHA + residuales + FFN) entrenable end-to-end con Adam.
-- Siguientes pasos: pila de bloques + embeddings para un encoder completo, guardado/carga de la CNN y GPU (Metal en macOS / CUDA en Linux para comparativas de tiempos).
+- 0.14: API `Model`, serialización, average pooling, matmul Accelerate y benchmarks.
+- 0.15: clasificador Python de alto nivel y CNN de ejemplo para lugares de estudio; operaciones para entrenar un modelo de lenguaje pequeño.
+- 0.16: backend Metal opcional, ejemplos de aprendizaje por refuerzo y estudio, y ruedas Python portables.
+- 0.17: entrenamiento nativo de las capas de secuencia con `Sequential`.
+- 0.18: entrenamiento de regresión nativo con `Sequential` y mejoras de rendimiento en Metal.
+- 0.18.1: menor uso de memoria en atención, correcciones de estimadores Python y DQN, y CI de Metal para macOS.
 
 Las contribuciones son bienvenidas. La API aún puede evolucionar antes de llegar a 1.0.
 

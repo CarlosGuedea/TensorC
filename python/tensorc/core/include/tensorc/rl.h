@@ -52,10 +52,11 @@ void tc_dqn_agent_free(tc_dqn_agent *agent);
 int tc_dqn_select_action(tc_dqn_agent *agent, const float *observation,
                          float epsilon, size_t *action_out);
 
-/* Stores one transition; done must be 0 or 1. */
+/* Stores one transition; terminated must be 0 or 1. Pass 0 for truncation so
+   the training target bootstraps from next_observation. */
 int tc_dqn_remember(tc_dqn_agent *agent, const float *observation,
                     size_t action, float reward,
-                    const float *next_observation, int done);
+                    const float *next_observation, int terminated);
 
 /* Returns ERROR, NOT_READY until replay is full enough, or UPDATED. */
 tc_dqn_train_status tc_dqn_train_step(tc_dqn_agent *agent, float *loss_out);

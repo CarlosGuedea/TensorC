@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.18.1 — correcciones y menor memoria de atención
+
+- Reduce el espacio temporal de atención CPU de O(q·k) a O(k) en forward y backward, y sincroniza el núcleo vendorizado de Python.
+- Corrige el optimizador al reemplazar parámetros en `TensorCClassifier`; valida épocas y registro en `Model.fit`; completa métodos de `TensorCRegressor`.
+- Aclara que DQN recibe `terminated` y conserva bootstrap al truncar; añade pruebas C para RL.
+- Configura una arquitectura CUDA predeterminada, incluye la sincronización en el benchmark y agrega compilación y prueba de Metal a CI en macOS.
+
 ## 0.18.0 — regresión nativa y Metal optimizado
 
 - Añade `TensorCRegressor` para modelos `Sequential`; forward, MSE, autograd, Adam, minibatches y predicción se ejecutan en C. Admite una o varias salidas.

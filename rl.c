@@ -17,7 +17,7 @@ struct tc_dqn_agent {
     float *next_states;
     float *rewards;
     size_t *actions;
-    unsigned char *dones;
+    unsigned char *terminated;
     size_t replay_size;
     size_t replay_next;
     size_t train_steps;
@@ -73,10 +73,10 @@ int tc_env_step(tc_env *env, size_t action, float *observation_out,
 
 void tc_env_close(tc_env *env) {
     if (!env) return;
-    if (env->close) env->close(env->user_data);
-    env->close = NULL;
-    env->reset = NULL;
-    env->step = NULL;
+    void (*close)(void *) = env->close;
+    void *user_data = env->user_data;
+    memset(env, 0, sizeof(*env));
+    if (close) close(user_data);
 }
 
 static tc_tensor_nd *network_forward(tc_dense_layer *hidden_layer,
@@ -137,10 +137,10 @@ tc_dqn_agent *tc_dqn_agent_create(const tc_dqn_config *config) {
                                          config->observation_size * sizeof(float));
     agent->rewards = (float *)malloc(config->replay_capacity * sizeof(float));
     agent->actions = (size_t *)malloc(config->replay_capacity * sizeof(size_t));
-    agent->dones = (unsigned char *)malloc(config->replay_capacity);
+    agent->terminated = (unsigned char *)malloc(config->replay_capacity);
     if (!agent->online_hidden || !agent->online_output || !agent->target_hidden ||
         !agent->target_output || !agent->states || !agent->next_states ||
-        !agent->rewards || !agent->actions || !agent->dones) {
+        !agent->rewards || !agent->actions || !agent->terminated) {
         tc_dqn_agent_free(agent);
         return NULL;
     }
@@ -165,7 +165,7 @@ void tc_dqn_agent_free(tc_dqn_agent *agent) {
     free(agent->next_states);
     free(agent->rewards);
     free(agent->actions);
-    free(agent->dones);
+    free(agent->terminated);
     free(agent);
 }
 
@@ -200,8 +200,9 @@ int tc_dqn_select_action(tc_dqn_agent *agent, const float *observation,
 
 int tc_dqn_remember(tc_dqn_agent *agent, const float *observation,
                     size_t action, float reward,
-                    const float *next_observation, int done) {
-    if (!agent || action >= agent->config.action_count || (done != 0 && done != 1) ||
+                    const float *next_observation, int terminated) {
+    if (!agent || action >= agent->config.action_count ||
+        (terminated != 0 && terminated != 1) ||
         !isfinite(reward) ||
         !finite_vector(observation, agent->config.observation_size) ||
         !finite_vector(next_observation, agent->config.observation_size))
@@ -214,7 +215,7 @@ int tc_dqn_remember(tc_dqn_agent *agent, const float *observation,
            agent->config.observation_size * sizeof(float));
     agent->actions[index] = action;
     agent->rewards[index] = reward;
-    agent->dones[index] = (unsigned char)done;
+    agent->terminated[index] = (unsigned char)terminated;
     agent->replay_next = (index + 1) % agent->config.replay_capacity;
     if (agent->replay_size < agent->config.replay_capacity)
         ++agent->replay_size;
@@ -303,7 +304,7 @@ tc_dqn_train_status tc_dqn_train_step(tc_dqn_agent *agent, float *loss_out) {
                 if (next[row * c->action_count + a] > max_next)
                     max_next = next[row * c->action_count + a];
             const float td_target = agent->rewards[index] +
-                (agent->dones[index] ? 0.0f : c->discount_factor * max_next);
+                (agent->terminated[index] ? 0.0f : c->discount_factor * max_next);
             target_data[row * c->action_count + action] = td_target;
         }
     }

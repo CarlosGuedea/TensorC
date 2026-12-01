@@ -118,7 +118,7 @@ python -c "import tensorc; print(tensorc.__version__)"
 La versión esperada es:
 
 ~~~text
-0.18.0
+0.18.1
 ~~~
 
 Prueba también una operación con autodiferenciación:
@@ -595,9 +595,10 @@ tc_env_reset(&env, seed, observation);
 tc_env_step(&env, action, observation, &reward, &terminated, &truncated);
 ~~~
 
-Ambas señales terminan el episodio. Pasa `terminated` como el último argumento
-de `tc_dqn_remember`: una terminación real detiene el bootstrap y un límite de
-tiempo (`truncated`) conserva el bootstrap. El callback `close` es opcional y
+Ambas señales terminan el episodio. El último argumento de
+`tc_dqn_remember` es `terminated`: pasa esa señal, sin combinarla con
+`truncated`. Así, una terminación real detiene el bootstrap y un límite de
+tiempo conserva el bootstrap desde `next_observation`. El callback `close` es opcional y
 `tc_env_close` invalida el descriptor después de cerrarlo. El descriptor y su
 estado son propiedad del llamador. Esta API no carga entornos de Gymnasium para
 Python; permite implementar entornos con un contrato similar directamente en C.

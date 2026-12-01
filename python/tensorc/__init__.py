@@ -29,7 +29,7 @@ from .model import Model
 from .rl import DQNAgent
 from .sklearn import TensorCClassifier, TensorCRegressor
 
-__version__ = "0.18.0"
+__version__ = "0.18.1"
 
 __all__ = [
     "Tensor",

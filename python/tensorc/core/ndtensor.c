@@ -1450,7 +1450,7 @@ tc_tensor_nd *tc_tensor_nd_attention(const tc_tensor_nd *query,
     ND_SYNC_DATA(query);
     ND_SYNC_DATA(key);
     ND_SYNC_DATA(value);
-    float *scores = (float *)malloc(q_seq * k_seq * sizeof(float));
+    float *scores = (float *)malloc(k_seq * sizeof(float));
     if (!scores) {
         tc_tensor_nd_free(result);
         return NULL;
@@ -1465,26 +1465,26 @@ tc_tensor_nd *tc_tensor_nd_attention(const tc_tensor_nd *query,
                 float dot = 0.0f;
                 for (size_t d = 0; d < depth; ++d)
                     dot += q[i * depth + d] * k[j * depth + d];
-                scores[i * k_seq + j] = dot * scale;
+                scores[j] = dot * scale;
             }
             if (causal)
                 for (size_t j = i + 1; j < k_seq; ++j)
-                    scores[i * k_seq + j] = -INFINITY;
-            float max_score = scores[i * k_seq];
+                    scores[j] = -INFINITY;
+            float max_score = scores[0];
             for (size_t j = 1; j < k_seq; ++j)
-                if (scores[i * k_seq + j] > max_score)
-                    max_score = scores[i * k_seq + j];
+                if (scores[j] > max_score)
+                    max_score = scores[j];
             float sum = 0.0f;
             for (size_t j = 0; j < k_seq; ++j) {
-                scores[i * k_seq + j] = expf(scores[i * k_seq + j] - max_score);
-                sum += scores[i * k_seq + j];
+                scores[j] = expf(scores[j] - max_score);
+                sum += scores[j];
             }
             for (size_t j = 0; j < k_seq; ++j)
-                scores[i * k_seq + j] /= sum;
+                scores[j] /= sum;
             for (size_t d = 0; d < v_depth; ++d) {
                 float acc = 0.0f;
                 for (size_t j = 0; j < k_seq; ++j)
-                    acc += scores[i * k_seq + j] * v[j * v_depth + d];
+                    acc += scores[j] * v[j * v_depth + d];
                 out[i * v_depth + d] = acc;
             }
         }
@@ -2535,9 +2535,8 @@ static void backward_node(tc_tensor_nd *tensor) {
             const size_t depth = q->shape[2];
             const size_t v_depth = v->shape[2];
             const float scale = 1.0f / sqrtf((float)depth);
-            const size_t score_count = q_seq * k_seq;
-            float *scores = (float *)malloc(score_count * sizeof(float));
-            float *dp = (float *)malloc(score_count * sizeof(float));
+            float *scores = (float *)malloc(k_seq * sizeof(float));
+            float *dp = (float *)malloc(k_seq * sizeof(float));
             if (!scores || !dp) {
                 free(scores);
                 free(dp);
@@ -2552,69 +2551,57 @@ static void backward_node(tc_tensor_nd *tensor) {
                 float *dk = k->grad ? k->grad + n * k_seq * depth : NULL;
                 float *dv = v->grad ? v->grad + n * k_seq * v_depth : NULL;
 
-                /* Rehacer softmax para recuperar P. */
+                /* Recalcular una fila de softmax y sus gradientes a la vez. */
                 for (size_t i = 0; i < q_seq; ++i) {
                     for (size_t j = 0; j < k_seq; ++j) {
                         float dot = 0.0f;
                         for (size_t d = 0; d < depth; ++d)
                             dot += qd[i * depth + d] * kd[j * depth + d];
-                        scores[i * k_seq + j] = dot * scale;
+                        scores[j] = dot * scale;
                     }
                     if (tensor->attn_causal)
                         for (size_t j = i + 1; j < k_seq; ++j)
-                            scores[i * k_seq + j] = -INFINITY;
-                    float max_score = scores[i * k_seq];
+                            scores[j] = -INFINITY;
+                    float max_score = scores[0];
                     for (size_t j = 1; j < k_seq; ++j)
-                        if (scores[i * k_seq + j] > max_score)
-                            max_score = scores[i * k_seq + j];
+                        if (scores[j] > max_score)
+                            max_score = scores[j];
                     float sum = 0.0f;
                     for (size_t j = 0; j < k_seq; ++j) {
-                        scores[i * k_seq + j] = expf(scores[i * k_seq + j] - max_score);
-                        sum += scores[i * k_seq + j];
+                        scores[j] = expf(scores[j] - max_score);
+                        sum += scores[j];
                     }
                     for (size_t j = 0; j < k_seq; ++j)
-                        scores[i * k_seq + j] /= sum;
-                }
+                        scores[j] /= sum;
 
-                /* dP = dO Vᵀ y su promedio ponderado por fila. */
-                for (size_t i = 0; i < q_seq; ++i) {
+                    /* dP = dO Vᵀ y su promedio ponderado por fila. */
                     float row_dot = 0.0f;
                     for (size_t j = 0; j < k_seq; ++j) {
                         float acc = 0.0f;
                         for (size_t d = 0; d < v_depth; ++d)
                             acc += dout[i * v_depth + d] * vd[j * v_depth + d];
-                        dp[i * k_seq + j] = acc;
-                        row_dot += acc * scores[i * k_seq + j];
+                        dp[j] = acc;
+                        row_dot += acc * scores[j];
                     }
                     for (size_t j = 0; j < k_seq; ++j) {
                         const float ds =
-                            scores[i * k_seq + j] * (dp[i * k_seq + j] - row_dot) * scale;
-                        dp[i * k_seq + j] = ds;
+                            scores[j] * (dp[j] - row_dot) * scale;
+                        dp[j] = ds;
+                        /* dV = PᵀdO, dQ = dSK, dK = dSᵀQ. */
+                        if (dv)
+                            for (size_t d = 0; d < v_depth; ++d)
+                                dv[j * v_depth + d] += scores[j] * dout[i * v_depth + d];
+                        if (dk)
+                            for (size_t d = 0; d < depth; ++d)
+                                dk[j * depth + d] += ds * qd[i * depth + d];
                     }
-                }
-
-                /* dV = Pᵀ dO. */
-                for (size_t j = 0; j < k_seq; ++j)
-                    for (size_t d = 0; d < v_depth; ++d) {
-                        float acc = 0.0f;
-                        for (size_t i = 0; i < q_seq; ++i)
-                            acc += scores[i * k_seq + j] * dout[i * v_depth + d];
-                        if (dv) dv[j * v_depth + d] += acc;
-                    }
-                /* dQ = dS K, dK = dSᵀ Q. */
-                for (size_t i = 0; i < q_seq; ++i)
-                    for (size_t d = 0; d < depth; ++d) {
-                        float acc_q = 0.0f;
-                        for (size_t j = 0; j < k_seq; ++j)
-                            acc_q += dp[i * k_seq + j] * kd[j * depth + d];
-                        if (dq) dq[i * depth + d] += acc_q;
-                    }
-                for (size_t j = 0; j < k_seq; ++j)
-                    for (size_t d = 0; d < depth; ++d) {
-                        float acc_k = 0.0f;
-                        for (size_t i = 0; i < q_seq; ++i)
-                            acc_k += dp[i * k_seq + j] * qd[i * depth + d];
-                        if (dk) dk[j * depth + d] += acc_k;
+                    if (dq)
+                        for (size_t d = 0; d < depth; ++d) {
+                            float acc_q = 0.0f;
+                            for (size_t j = 0; j < k_seq; ++j)
+                                acc_q += dp[j] * kd[j * depth + d];
+                            dq[i * depth + d] += acc_q;
+                        }
                     }
             }
             free(scores);

@@ -1,5 +1,6 @@
 """Compara una CNN MNIST NumPy con el entrenamiento nativo C de TensorC."""
 
+import argparse
 from pathlib import Path
 from time import perf_counter
 
@@ -146,6 +147,14 @@ def predict_numpy(x, params):
     return np.concatenate(results)
 
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--backend", choices=("cpu", "metal"),
+                    help="Falla si TensorC no activa el backend indicado.")
+args = parser.parse_args()
+backend = "metal" if tensorc.metal_available() else "cpu"
+if args.backend and args.backend != backend:
+    parser.error(f"Se solicitó {args.backend}, pero TensorC activó {backend}.")
+
 with np.load(Path.home() / ".keras/datasets/mnist.npz") as dataset:
     rng = np.random.default_rng(2026)
     train_ids = rng.choice(len(dataset["x_train"]), TRAIN_SAMPLES, replace=False)
@@ -203,7 +212,7 @@ numpy_inference = perf_counter() - start
 numpy_accuracy = float((np.argmax(numpy_probabilities, axis=1) == y_test).mean())
 
 print(f"MNIST: {TRAIN_SAMPLES} train / {TEST_SAMPLES} prueba, {EPOCHS} épocas, lote {BATCH_SIZE}")
-print(f"TensorC C: entrenamiento {c_training:.3f} s | inferencia {c_inference:.3f} s | accuracy {c_accuracy:.2%}")
+print(f"TensorC ({backend}): entrenamiento {c_training:.3f} s | inferencia {c_inference:.3f} s | accuracy {c_accuracy:.2%}")
 print(f"Python/NumPy: entrenamiento {numpy_training:.3f} s | inferencia {numpy_inference:.3f} s | accuracy {numpy_accuracy:.2%}")
 print(f"Aceleración entrenamiento TensorC: {numpy_training / c_training:.2f}×")
 print(f"Imágenes/seg inferencia: C {TEST_SAMPLES / c_inference:.0f} | NumPy {TEST_SAMPLES / numpy_inference:.0f}")

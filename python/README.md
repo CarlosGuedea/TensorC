@@ -270,26 +270,32 @@ python3 -m pip install ./python
 
 ### Metal opcional en Apple Silicon
 
-Para compilar el paquete local con el backend Metal (requiere macOS y Xcode):
+Para compilar el backend Metal localmente usa un intérprete Python arm64.
+Los shaders requieren macOS 13 o posterior.
 
 ```sh
 cd python
 TENSORC_METAL=1 python3 setup.py build_ext --inplace
 ```
 
-`tensorc.metal_available()` indica si Metal está activo. Las ruedas macOS de
-PyPI para Apple Silicon se compilan con Metal; Intel macOS conserva CPU. En
-hardware compatible, Conv2D, max-pooling,
-ReLU, softmax, cross-entropy, operaciones elemento a elemento, matmul y Adam
-usan la GPU cuando el tamaño lo justifica; las operaciones restantes caen a
-CPU. Un tensor pequeño puede ser más rápido en CPU por el costo de enviar
-trabajo a la GPU. Para compilar la extensión localmente también puedes activar
-`TENSORC_METAL=1`. Para CMake se usa `-DTENSORC_USE_METAL=ON`.
+`tensorc.metal_available()` indica si Metal se inicializó. Las ruedas macOS de
+PyPI para Apple Silicon se compilan con Metal y las de Intel usan CPU. Para
+CMake se usa `-DTENSORC_USE_METAL=ON`.
 
-Medición inicial en Mac M1 (CNN MNIST, 8,192 imágenes, 4 épocas, lote 64):
-Metal 46.66 s; CPU 47.40 s; NumPy 16.15 s. En esta red no se observó una
-aceleración de entrenamiento significativa; el backend requiere optimización
-antes de esperar que la GPU supere la ruta CPU/Accelerate.
+Metal procesa el forward de Conv2D, max-pooling, ReLU, softmax, cross-entropy,
+operaciones elemento a elemento, matmul y Adam cuando el tamaño lo justifica.
+El backward de Conv2D usa CPU cuando Accelerate está disponible.
+
+En un Apple M1, la CNN MNIST de referencia (8,192 imágenes, 4 épocas, lote 64)
+pasó de 47.46 s a 8.32–8.54 s de entrenamiento en Metal al reducir la contención
+atómica de los gradientes de sesgo. La misma carga tomó 10.33 s con CPU/Accelerate.
+
+Desde la raíz del repositorio, ejecuta la comparación con NumPy y verifica que
+Metal esté activo:
+
+```sh
+PYTHONPATH=python python3 examples/benchmark_mnist_cnn_numpy.py --backend metal
+```
 
 ## Proceso de release (maintainers)
 

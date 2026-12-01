@@ -8,6 +8,47 @@
 
 static int close_enough(float a, float b) { return fabsf(a - b) < 1e-4f; }
 
+#ifdef TENSORC_HAS_METAL
+static int test_channel_bias_gradient(void) {
+    enum { batch = 2, channels = 3, plane = 35, count = batch * channels * plane };
+    const tc_device_broadcast_desc desc = {
+        .ndim = 4, .a_ndim = 4, .b_ndim = 4,
+        .out_shape = {batch, channels, 5, 7},
+        .out_strides = {channels * plane, plane, 7, 1},
+        .a_shape = {batch, channels, 5, 7},
+        .a_strides = {channels * plane, plane, 7, 1},
+        .b_shape = {1, channels, 1, 1},
+        .b_strides = {channels, 1, 1, 1},
+    };
+    float grad[count], full[count], bias[channels] = {1, 2, 3};
+    float expected[channels] = {1, 2, 3};
+    for (size_t i = 0; i < count; ++i) {
+        grad[i] = (float)(i % 11);
+        full[i] = 1;
+        expected[(i / plane) % channels] += grad[i];
+    }
+    float *device_grad = tc__device_alloc(count);
+    float *device_full = tc__device_alloc(count);
+    float *device_bias = tc__device_alloc(channels);
+    int ok = device_grad && device_full && device_bias &&
+        tc__device_copy_h2d(device_grad, grad, count) &&
+        tc__device_copy_h2d(device_full, full, count) &&
+        tc__device_copy_h2d(device_bias, bias, channels) &&
+        tc__device_add_backward(device_grad, device_full, device_bias,
+                                count, &desc, 1, 1) &&
+        tc__device_copy_d2h(full, device_full, count) &&
+        tc__device_copy_d2h(bias, device_bias, channels);
+    for (size_t i = 0; ok && i < count; ++i)
+        ok = close_enough(full[i], 1 + grad[i]);
+    for (size_t c = 0; ok && c < channels; ++c)
+        ok = close_enough(bias[c], expected[c]);
+    tc__device_free(device_bias, channels);
+    tc__device_free(device_full, count);
+    tc__device_free(device_grad, count);
+    return ok;
+}
+#endif
+
 int main(void) {
 #ifndef TENSORC_HAS_METAL
     if (tc_metal_available()) return 1;
@@ -18,6 +59,7 @@ int main(void) {
         fputs("Metal build did not find the Apple GPU\n", stderr);
         return 1;
     }
+    if (!test_channel_bias_gradient()) return 1;
     float *device_a = tc__device_alloc(6);
     float *device_b = tc__device_alloc(6);
     float *device_c = tc__device_alloc(4);

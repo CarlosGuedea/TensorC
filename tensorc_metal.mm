@@ -43,7 +43,27 @@ static NSString *tc_metal_shader_source(void) {
            "struct BDesc { int ndim; int a_ndim; int b_ndim; ulong out_shape[8]; ulong out_strides[8]; ulong a_shape[8]; ulong a_strides[8]; ulong b_shape[8]; ulong b_strides[8]; };\n"
            "inline ulong bindex(uint i, constant BDesc& d, bool left) { ulong ix=0; int shift=d.ndim-(left?d.a_ndim:d.b_ndim); for(int q=d.ndim-1;q>=0;--q){ ulong c=(i/d.out_strides[q])%d.out_shape[q]; int r=q-shift; if(r>=0 && (left?d.a_shape[r]:d.b_shape[r])!=1) ix+=c*(left?d.a_strides[r]:d.b_strides[r]); } return ix; }\n"
            "kernel void binary_f(device const float*a [[buffer(0)]],device const float*b [[buffer(1)]],device float*o [[buffer(2)]],constant BDesc&d [[buffer(3)]],constant uint&n [[buffer(4)]],constant uint&mul [[buffer(5)]],uint i [[thread_position_in_grid]]){if(i<n){ulong ia=bindex(i,d,true),ib=bindex(i,d,false);o[i]=mul?a[ia]*b[ib]:a[ia]+b[ib];}}\n"
-           "kernel void binary_b(device const float*g [[buffer(0)]],device const float*a [[buffer(1)]],device const float*b [[buffer(2)]],device atomic_float*ga [[buffer(3)]],device atomic_float*gb [[buffer(4)]],constant BDesc&d [[buffer(5)]],constant uint&n [[buffer(6)]],constant uint&mul [[buffer(7)]],constant uint&wa [[buffer(8)]],constant uint&wb [[buffer(9)]],uint i [[thread_position_in_grid]]){if(i<n){ulong ia=bindex(i,d,true),ib=bindex(i,d,false);float v=g[i];if(wa)atomic_fetch_add_explicit(&ga[ia],mul?v*b[ib]:v,memory_order_relaxed);if(wb)atomic_fetch_add_explicit(&gb[ib],mul?v*a[ia]:v,memory_order_relaxed);}}\n"
+           // Reduce contributions that target the same cell before issuing the atomic add.
+           "inline void binary_add_grad(device atomic_float*grad, uint index, float value) {"
+           "  if (simd_all(index == simd_broadcast_first(index))) {"
+           "    float sum = simd_sum(value);"
+           "    if (simd_is_first()) atomic_fetch_add_explicit(grad + index, sum, memory_order_relaxed);"
+           "  } else {"
+           "    atomic_fetch_add_explicit(grad + index, value, memory_order_relaxed);"
+           "  }"
+           "}\n"
+           "kernel void binary_b(device const float*g [[buffer(0)]], device const float*a [[buffer(1)]],"
+           " device const float*b [[buffer(2)]], device atomic_float*ga [[buffer(3)]],"
+           " device atomic_float*gb [[buffer(4)]], constant BDesc&d [[buffer(5)]],"
+           " constant uint&n [[buffer(6)]], constant uint&mul [[buffer(7)]], constant uint&wa [[buffer(8)]],"
+           " constant uint&wb [[buffer(9)]], uint i [[thread_position_in_grid]]) {"
+           "  if (i < n) {"
+           "    uint ia = uint(bindex(i, d, true)), ib = uint(bindex(i, d, false));"
+           "    float v = g[i];"
+           "    if (wa) binary_add_grad(ga, ia, mul ? v * b[ib] : v);"
+           "    if (wb) binary_add_grad(gb, ib, mul ? v * a[ia] : v);"
+           "  }"
+           "}\n"
            "kernel void relu_f(device const float*x [[buffer(0)]],device float*y [[buffer(1)]],constant uint&n [[buffer(2)]],uint i [[thread_position_in_grid]]){if(i<n)y[i]=max(x[i],0.0f);}\n"
            "kernel void relu_b(device const float*x [[buffer(0)]],device const float*g [[buffer(1)]],device atomic_float*gx [[buffer(2)]],constant uint&n [[buffer(3)]],uint i [[thread_position_in_grid]]){if(i<n)atomic_fetch_add_explicit(&gx[i],x[i]>0.0f?g[i]:0.0f,memory_order_relaxed);}\n"
            "kernel void softmax_f(device const float*x [[buffer(0)]],device float*y [[buffer(1)]],constant uint&rows [[buffer(2)]],constant uint&cols [[buffer(3)]],uint r [[thread_position_in_grid]]){if(r<rows){float m=x[r*cols];for(uint j=1;j<cols;++j)m=max(m,x[r*cols+j]);float s=0;for(uint j=0;j<cols;++j){y[r*cols+j]=exp(x[r*cols+j]-m);s+=y[r*cols+j];}for(uint j=0;j<cols;++j)y[r*cols+j]/=s;}}\n"
@@ -125,8 +145,13 @@ static int tc_metal_init(void) {
         tc_metal_pool = [NSMutableArray array];
         tc_metal_pipelines = [NSMutableDictionary dictionary];
         NSError *error = nil;
+        MTLCompileOptions *options = [MTLCompileOptions new];
+        if (@available(macOS 13.0, *)) {
+            // The gradient shaders use atomic_float, introduced in MSL 3.0.
+            options.languageVersion = MTLLanguageVersion3_0;
+        }
         tc_metal_library = [tc_metal_device newLibraryWithSource:
-            tc_metal_shader_source() options:nil error:&error];
+            tc_metal_shader_source() options:options error:&error];
         if (!tc_metal_library) {
             NSLog(@"TensorC Metal shader compile failed: %@", error);
             tc_metal_state = -1;

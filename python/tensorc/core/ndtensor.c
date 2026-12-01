@@ -2920,11 +2920,16 @@ int tc_tensor_nd_optimizer_step(tc_tensor_nd_optimizer *optimizer) {
     if (!optimizer) return 0;
     const float beta1 = 0.9f, beta2 = 0.999f;
     optimizer->step_count += 1;
-    const float bias1 = 1.0f - powf(beta1, (float)optimizer->step_count);
-    const float bias2 = 1.0f - powf(beta2, (float)optimizer->step_count);
-    /* Express epsilon_hat in the denominator used by the shared update. */
-    const float epsilon = optimizer->epsilon_hat < 0.0f
-        ? 1e-8f : optimizer->epsilon_hat / sqrtf(bias2);
+    float bias1 = 1.0f - powf(beta1, (float)optimizer->step_count);
+    float bias2 = 1.0f - powf(beta2, (float)optimizer->step_count);
+    float learning_rate = optimizer->learning_rate;
+    float epsilon = 1e-8f;
+    if (optimizer->epsilon_hat >= 0.0f) {
+        /* Correct the rate to avoid overflow when rescaling epsilon_hat. */
+        learning_rate *= sqrtf(bias2) / bias1;
+        bias1 = bias2 = 1.0f;
+        epsilon = optimizer->epsilon_hat;
+    }
     int updated = 0;
     for (size_t i = 0; i < optimizer->count; ++i) {
         tc_tensor_nd *param = optimizer->params[i];
@@ -2956,7 +2961,7 @@ int tc_tensor_nd_optimizer_step(tc_tensor_nd_optimizer *optimizer) {
                 if (!tc__device_adam_step(
                         param->dev_data, param->dev_grad,
                         optimizer->dev_m[i], optimizer->dev_v[i],
-                        param->size, optimizer->learning_rate, beta1, beta2,
+                        param->size, learning_rate, beta1, beta2,
                         bias1, bias2, epsilon)) {
                     fprintf(stderr,
                             "TensorC CUDA: adam_step falló a mitad del "
@@ -2989,7 +2994,7 @@ int tc_tensor_nd_optimizer_step(tc_tensor_nd_optimizer *optimizer) {
             const float m_hat = m[j] / bias1;
             const float v_hat = v[j] / bias2;
             param->data[j] -=
-                optimizer->learning_rate * m_hat / (sqrtf(v_hat) + epsilon);
+                learning_rate * m_hat / (sqrtf(v_hat) + epsilon);
         }
 #if defined(TENSORC_HAS_CUDA) || defined(TENSORC_HAS_METAL)
         param->dev_data_valid = 0;

@@ -32,6 +32,19 @@ def test_native_adam_epsilon(epsilon_hat):
         assert weight.data[0] == pytest.approx(expected, abs=3e-8)
 
 
+def test_native_adam_large_epsilon_hat_preserves_nonzero_update():
+    epsilon_hat = 1e38
+    gradient = 1e10
+    weight = tensorc.Tensor([0.0], requires_grad=True)
+    optimizer = tensorc.Adam([weight], 1.0, epsilon_hat=epsilon_hat)
+    weight.mul(tensorc.Tensor([gradient])).sum().backward()
+    assert optimizer.step() == 1
+
+    scaled_gradient = math.sqrt(1 - 0.999) * gradient
+    expected = -scaled_gradient / (scaled_gradient + epsilon_hat)
+    assert weight.data[0] == pytest.approx(expected, rel=3e-5, abs=0.0)
+
+
 def test_keras_adam_updates_dense_weights_across_fit_calls():
     import keras
 

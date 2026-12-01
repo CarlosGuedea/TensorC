@@ -1,4 +1,4 @@
-from numbers import Real
+from numbers import Integral, Real
 
 import numpy as np
 
@@ -11,6 +11,27 @@ from keras_tensorc.src.ops.core import convert_to_numpy
 
 
 class Trainer(BaseTrainer):
+    def _resolve_auto_jit_compile(self):
+        return False
+
+    def _validate_loss_and_weights(self):
+        loss = getattr(self._compile_loss, "_user_loss", None)
+        if loss not in ("mse", "mean_squared_error"):
+            raise NotImplementedError("the TensorC Keras prototype supports MSE only")
+        if getattr(self._compile_loss, "_user_loss_weights", None) is not None:
+            raise NotImplementedError("loss_weights are not supported yet")
+        if getattr(self._compile_metrics, "_user_weighted_metrics", None):
+            raise NotImplementedError("weighted_metrics are not supported yet")
+
+    def _mae_metric_name(self):
+        metrics = getattr(self._compile_metrics, "_user_metrics", None)
+        if not metrics:
+            return None
+        metrics = metrics if isinstance(metrics, (list, tuple)) else [metrics]
+        if len(metrics) != 1 or metrics[0] not in ("mae", "mean_absolute_error"):
+            raise NotImplementedError("the TensorC Keras prototype supports MAE only")
+        return metrics[0]
+
     def _adam_step(self, loss, learning_rate):
         optimizer = self.optimizer
         params = tuple(variable.value for variable in self.trainable_variables)
@@ -64,13 +85,7 @@ class Trainer(BaseTrainer):
             raise NotImplementedError("sample/class weights and explicit steps are not supported yet")
         if not isinstance(validation_freq, int) or validation_freq <= 0:
             raise NotImplementedError("validation_freq must be a positive integer")
-        loss = getattr(self._compile_loss, "_user_loss", None)
-        if not (loss == "mse" or loss == "mean_squared_error"):
-            raise NotImplementedError("the TensorC Keras prototype supports MSE only")
-        if getattr(self._compile_loss, "_user_loss_weights", None) is not None:
-            raise NotImplementedError("loss_weights are not supported yet")
-        if getattr(self._compile_metrics, "_user_weighted_metrics", None):
-            raise NotImplementedError("weighted_metrics are not supported yet")
+        self._validate_loss_and_weights()
         optimizer = self.optimizer
         use_adam = type(optimizer) is Adam
         if use_adam:
@@ -116,13 +131,7 @@ class Trainer(BaseTrainer):
                 )
         else:
             raise NotImplementedError("TensorC supports plain SGD and default Adam")
-        metric_name = None
-        metrics = getattr(self._compile_metrics, "_user_metrics", None)
-        if metrics:
-            metrics = metrics if isinstance(metrics, (list, tuple)) else [metrics]
-            if len(metrics) != 1 or metrics[0] not in ("mae", "mean_absolute_error"):
-                raise NotImplementedError("the TensorC Keras prototype supports MAE only")
-            metric_name = metrics[0]
+        metric_name = self._mae_metric_name()
 
         x = np.asarray(x, dtype=np.float32)
         y = np.asarray(y, dtype=np.float32)
@@ -220,24 +229,12 @@ class Trainer(BaseTrainer):
                 for batch, start in enumerate(range(0, len(val_x), validation_batch_size)):
                     callbacks.on_test_batch_begin(batch)
                     rows = slice(start, start + validation_batch_size)
-                    prediction = self(
-                        tensorc.Tensor(np.ascontiguousarray(val_x[rows])),
-                        training=False,
-                    )
-                    loss_value = float(
-                        prediction.mse_loss(
-                            tensorc.Tensor(np.ascontiguousarray(val_y[rows]))
-                        ).data[0]
-                    )
-                    count = len(val_x[rows])
-                    val_total += loss_value * count
-                    val_batch_logs = {"loss": loss_value}
+                    xb = val_x[rows]
+                    val_batch_logs = self._test_batch(xb, val_y[rows], metric_name)
+                    count = len(xb)
+                    val_total += val_batch_logs["loss"] * count
                     if metric_name:
-                        val_metric = float(np.mean(np.abs(
-                            convert_to_numpy(prediction) - val_y[rows]
-                        )))
-                        val_metric_total += val_metric * count
-                        val_batch_logs[metric_name] = val_metric
+                        val_metric_total += val_batch_logs[metric_name] * count
                     val_seen += count
                     callbacks.on_test_batch_end(batch, val_batch_logs)
                 val_logs = {"loss": val_total / val_seen}
@@ -250,6 +247,72 @@ class Trainer(BaseTrainer):
                 break
         callbacks.on_train_end(logs)
         return self.history
+
+    def evaluate(
+        self,
+        x=None,
+        y=None,
+        batch_size=None,
+        verbose="auto",
+        sample_weight=None,
+        steps=None,
+        callbacks=None,
+        return_dict=False,
+    ):
+        self._assert_compile_called("evaluate")
+        if sample_weight is not None or steps is not None:
+            raise NotImplementedError(
+                "sample_weight and explicit steps are not supported yet"
+            )
+        if not isinstance(x, np.ndarray) or not isinstance(y, np.ndarray):
+            raise NotImplementedError("evaluate requires NumPy arrays for x and y")
+        if self.steps_per_execution != 1 or self.jit_compile:
+            raise NotImplementedError(
+                "steps_per_execution and jit_compile are not supported yet"
+            )
+        self._validate_loss_and_weights()
+        self._mae_metric_name()
+
+        x = np.asarray(x, dtype=np.float32)
+        y = np.asarray(y, dtype=np.float32)
+        if (
+            x.ndim < 2 or y.ndim < 2 or x.shape[0] != y.shape[0]
+            or not x.size or not y.size
+        ):
+            raise ValueError("x and y must have matching non-empty batch dimensions")
+        batch_size = 32 if batch_size is None else batch_size
+        if not isinstance(batch_size, Integral) or batch_size <= 0:
+            raise ValueError("batch_size must be a positive integer")
+        batch_size = int(batch_size)
+
+        if not isinstance(callbacks, callbacks_module.CallbackList):
+            callbacks = callbacks_module.CallbackList(
+                callbacks,
+                add_progbar=verbose != 0,
+                verbose=verbose,
+                epochs=1,
+                steps=(len(x) + batch_size - 1) // batch_size,
+                model=self,
+            )
+        self.stop_evaluating = False
+        callbacks.on_test_begin()
+        totals = {}
+        seen = 0
+        for batch, start in enumerate(range(0, len(x), batch_size)):
+            callbacks.on_test_batch_begin(batch)
+            rows = slice(start, start + batch_size)
+            xb = x[rows]
+            batch_logs = self.test_step((xb, y[rows]))
+            count = len(xb)
+            seen += count
+            for name, value in batch_logs.items():
+                totals[name] = totals.get(name, 0.0) + value * count
+            logs = {name: total / seen for name, total in totals.items()}
+            callbacks.on_test_batch_end(batch, logs)
+            if self.stop_evaluating:
+                break
+        callbacks.on_test_end(logs)
+        return logs if return_dict else self._flatten_metrics_in_order(logs)
 
     def predict(self, x, batch_size=None, verbose="auto", steps=None, callbacks=None):
         del verbose
@@ -264,7 +327,15 @@ class Trainer(BaseTrainer):
         return np.concatenate(outputs, axis=0)
 
     def test_step(self, data):
-        x, y, _ = data_adapter_utils.unpack_x_y_sample_weight(data)
+        x, y, sample_weight = data_adapter_utils.unpack_x_y_sample_weight(data)
+        if sample_weight is not None:
+            raise NotImplementedError("sample_weight is not supported yet")
+        return self._test_batch(x, y, self._mae_metric_name())
+
+    def _test_batch(self, x, y, metric_name):
         prediction = self(tensorc.Tensor(np.ascontiguousarray(x)), training=False)
         loss = prediction.mse_loss(tensorc.Tensor(np.ascontiguousarray(y)))
-        return {"loss": float(loss.data[0])}
+        logs = {"loss": float(loss.data[0])}
+        if metric_name:
+            logs[metric_name] = float(np.mean(np.abs(convert_to_numpy(prediction) - y)))
+        return logs
